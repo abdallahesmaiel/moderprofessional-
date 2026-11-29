@@ -7822,10 +7822,19 @@ table{max-width:100%}
             document.getElementById('flashSaleSortOrder').value = flashSaleSettings.sortOrder || 'highest-discount';
             document.getElementById('flashSaleShowOutOfStock').checked = flashSaleSettings.showOutOfStock || false;
         }
+        // عرض متكرر: لما الوقت ينتهي بتبدأ دورة جديدة بنفس المدة وبنفس التوقيت (نفس حساب المتجر بالظبط)،
+        // فالمتجر واللوحة بيعرضوا نفس الوقت حتى لو اللوحة كانت مقفولة.
+        function flashRolledEnd() {
+            const per = (Number(flashSaleSettings.duration) || 0) * 3600000;
+            if (flashSaleSettings.autoReset !== false && per >= 60000 && Number.isFinite(flashSaleEndTime) && Date.now() > flashSaleEndTime) {
+                return flashSaleEndTime + Math.ceil((Date.now() - flashSaleEndTime) / per) * per;
+            }
+            return flashSaleEndTime;
+        }
         function updateFlashSalePreview() {
             const t = document.getElementById('flashSalePreviewTimer');
             if (t) {
-                const diff = Math.max(0, flashSaleEndTime - Date.now());
+                const diff = Math.max(0, flashRolledEnd() - Date.now());
                 const h = Math.floor(diff / 3600000), m = Math.floor((diff % 3600000) / 60000), s = Math.floor((diff % 60000) / 1000);
                 t.textContent = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
             }
@@ -7881,7 +7890,7 @@ table{max-width:100%}
         setInterval(() => {
             if (flashSaleSettings.status === 'active') {
                 if (Date.now() >= flashSaleEndTime) {
-                    if (flashSaleSettings.autoReset) { flashSaleEndTime = Date.now() + flashSaleSettings.duration * 60 * 60 * 1000; updateFlashSalePreview(); saveFlashSaleSettings(); }
+                    if (flashSaleSettings.autoReset) { flashSaleEndTime = flashRolledEnd(); updateFlashSalePreview(); saveFlashSaleSettings(); }
                     else { document.getElementById('flashSaleStatus').value = 'inactive'; saveFlashSaleSettings(); }
                 }
                 updateFlashSalePreview();
