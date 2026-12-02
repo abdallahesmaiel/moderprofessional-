@@ -6388,6 +6388,36 @@ table{max-width:100%}
             w.document.close();
         };
 
+
+        // ===== رسوم إضافية: حالة الطلبات + أفضل المنتجات (قراءة وعرض فقط، من نفس بيانات التحليلات) =====
+        function appendExtraCharts(c, d) {
+            const delivered = Number(d.deliveredCount || 0), rejected = Number(d.rejectedOrders || 0);
+            const total = Number(d.totalOrders || 0), other = Math.max(0, total - delivered - rejected);
+            const parts = [
+                { label: 'مكتملة', v: delivered, col: '#10b981' },
+                { label: 'مرفوضة', v: rejected, col: '#ef4444' },
+                { label: 'أخرى', v: other, col: '#9ca3af' }
+            ];
+            const sum = parts.reduce((a, x) => a + x.v, 0);
+            const bar = sum ? '<div style="display:flex;height:16px;border-radius:8px;overflow:hidden;background:var(--bg-tertiary)">' +
+                parts.filter(x => x.v > 0).map(x => `<div title="${x.label}: ${x.v}" style="width:${x.v / sum * 100}%;background:${x.col}"></div>`).join('') + '</div>' +
+                '<div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:8px;font-size:12px;font-weight:700">' +
+                parts.map(x => `<span><i style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${x.col};margin-left:5px"></i>${x.label}: ${x.v} (${(x.v / sum * 100).toFixed(0)}%)</span>`).join('') + '</div>'
+                : '<div style="text-align:center;color:var(--text-muted);font-size:12px;padding:12px">لا توجد طلبات</div>';
+            const tp = (d.topProducts || []).slice(0, 5);
+            const mx = Math.max(...tp.map(p => money(p[1]?.r || 0)), 1);
+            const tpHtml = tp.length ? tp.map(p => {
+                const r = money(p[1]?.r || 0);
+                return `<div style="margin-bottom:8px"><div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;font-weight:700"><span>${escapeHtml(p[0])}</span><span>${Math.round(r).toLocaleString('en-US')} ج</span></div>` +
+                    `<div style="height:10px;border-radius:6px;background:var(--bg-tertiary);margin-top:3px"><div style="height:100%;width:${r / mx * 100}%;border-radius:6px;background:var(--gold-500)"></div></div></div>`;
+            }).join('') : '<div style="text-align:center;color:var(--text-muted);font-size:12px;padding:12px">لا توجد مبيعات</div>';
+            const w = document.createElement('div'); w.id = 'extraCharts';
+            w.innerHTML = '<div class="pr-title">🧾 توزيع حالة الطلبات</div><div class="pr-box">' + bar + '</div>' +
+                '<div class="pr-title">🏆 أفضل المنتجات (بالمبيعات)</div><div class="pr-box">' + tpHtml + '</div>';
+            const pr = document.getElementById('profitReport');
+            if (pr) pr.after(w); else c.appendChild(w);
+        }
+
         function renderAnalyticsHTML(d) {
             const c = document.getElementById('analyticsContent');
             if (!c) return;
@@ -6438,6 +6468,7 @@ table{max-width:100%}
                 ${vxAnalyticsHtml(d)}
                 <div style="text-align:center;margin-top:14px;color:var(--text-muted);font-size:11px;">آخر تحديث: ${new Date(d.timestamp || Date.now()).toLocaleString('ar-EG')}</div>`;
             try { appendProfitReport(c, d); } catch (e) { console.warn('profit report', e); }
+            try { appendExtraCharts(c, d); } catch (e) { console.warn('extra charts', e); }
         }
 
         window.refreshAnalytics = async () => {
