@@ -3334,7 +3334,7 @@ table{max-width:100%}
         <!-- ===== Panel: Vendors ===== -->
         <div class="panel" id="panel-vendors">
             <div class="card">
-                <div class="card-header"><div class="card-title"><i class="fa-solid fa-store"></i> التجار</div></div>
+                <div class="card-header"><div class="card-title"><i class="fa-solid fa-store"></i> التجار</div><button class="btn btn-outline btn-sm" onclick="window.exportVendorsCSV()" title="تصدير التجار إلى Excel"><i class="fa-solid fa-file-csv"></i> تصدير</button></div>
                 <div class="vx-box">
                     <h4>🔗 إنشاء رابط دعوة لتاجر جديد</h4>
                     <div class="vx-form">
@@ -3372,7 +3372,7 @@ table{max-width:100%}
             <div class="card">
                 <div class="card-header">
                     <div class="card-title"><i class="fa-solid fa-rotate-left"></i> إدارة المرتجعات</div>
-                    <button class="btn btn-gold btn-sm" onclick="window.refreshReturns()"><i class="fa-solid fa-rotate"></i> تحديث</button>
+                    <div style="display:flex;gap:6px;flex-wrap:wrap;"><button class="btn btn-outline btn-sm" onclick="window.exportReturnsCSV()" title="تصدير المرتجعات إلى Excel"><i class="fa-solid fa-file-csv"></i> تصدير</button><button class="btn btn-gold btn-sm" onclick="window.refreshReturns()"><i class="fa-solid fa-rotate"></i> تحديث</button></div>
                 </div>
                 
                 <!-- Returns Sub-Tabs -->
@@ -5118,6 +5118,30 @@ table{max-width:100%}
             const rows = [['الاسم', 'القسم', 'السعر', 'نوع الخصم', 'قيمة الخصم', 'السعر النهائي', 'الكمية', 'الباركود', 'التاجر']];
             allProducts.forEach(p => rows.push([p.name, p.category, p.price, p.discountType || '', p.discountValue || '', p.finalPrice ?? p.price, p.quantity || 0, p.barcode || '', p.vendorId ? (vxVendors[p.vendorId]?.name || 'تاجر') : '']));
             downloadCSV(`products-${stamp()}.csv`, rows); showToast('⬇️ تم تصدير المنتجات');
+        };
+
+        window.exportReturnsCSV = async function() {
+            try {
+                const [req, done] = await Promise.all([loadReturnRequests(), loadReturns()]);
+                const all = [...req.map(r => ({ ...r, _src: 'طلب استرجاع' })), ...done.map(r => ({ ...r, _src: 'مرتجع مكتمل' }))];
+                if (!all.length) { showToast('لا توجد مرتجعات للتصدير', 'error'); return; }
+                const dt = r => { const t = r.returnedAt || r.requestedAt || r.createdAt; return t ? new Date(Number(t)).toLocaleString('ar-EG') : ''; };
+                const rows = [['النوع', 'رقم الطلب', 'التاريخ', 'العميل', 'الهاتف', 'الحالة', 'السبب', 'المنتجات', 'قيمة المسترجع']];
+                all.forEach(r => rows.push([r._src, r.orderId || r.id, dt(r), r.customerName, r.phone, r.status, r.reason,
+                    (Array.isArray(r.items) ? r.items : []).map(i => `${i.name || ''} ×${i.quantity || i.qty || 1}`).join(' | '), money(r.refundTotal ?? r.total ?? 0)]));
+                downloadCSV(`returns-${stamp()}.csv`, rows); showToast('⬇️ تم تصدير المرتجعات');
+            } catch (e) { console.error(e); showToast('❌ تعذر تصدير المرتجعات', 'error'); }
+        };
+        window.exportVendorsCSV = function() {
+            const vs = Object.entries(vxVendors || {});
+            if (!vs.length) { showToast('لا يوجد تجار للتصدير', 'error'); return; }
+            const rows = [['اسم التاجر', 'اسم المستخدم', 'الهاتف', 'الحالة', 'النسبة', 'عدد المنتجات', 'مبيعات مسلَّمة', 'العمولة', 'تم دفعه', 'الرصيد المستحق']];
+            vs.forEach(([vid, v]) => {
+                let ac = {}; try { ac = vxAccount(vid) || {}; } catch (_) {}
+                rows.push([v.name, v.username, v.phone, v.status === 'suspended' ? 'موقوف' : 'نشط', v.commission ?? '',
+                    (allProducts || []).filter(p => p.vendorId === vid).length, money(ac.gross || 0), money(ac.comm || 0), money(ac.paid || 0), money(ac.bal || 0)]);
+            });
+            downloadCSV(`vendors-${stamp()}.csv`, rows); showToast('⬇️ تم تصدير التجار');
         };
 
         // ----- نسخة احتياطية (قراءة فقط) -----
