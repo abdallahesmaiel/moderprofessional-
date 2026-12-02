@@ -10520,6 +10520,13 @@ ${totals}
 
         window.filterOrders = (f) => { currentFilter = f; renderOrders(); };
         window.searchOrders = (v) => { currentOrderQuery = String(v || '').trim(); renderOrders(); };
+        // تسريع البحث: ننتظر 180ms بعد آخر حرف قبل إعادة رسم القائمة (يمنع التقطيع مع القوائم الطويلة)
+        (function () {
+            const deb = (fn, ms) => { let t; return function () { const a = arguments, th = this; clearTimeout(t); t = setTimeout(() => fn.apply(th, a), ms); }; };
+            const fp = window.filterProducts, so = window.searchOrders;
+            if (typeof fp === 'function') window.filterProducts = deb(fp, 180);
+            if (typeof so === 'function') window.searchOrders = deb(so, 180);
+        })();
         window.exportOrders = () => {
             if (!allOrders.length) { showToast('لا توجد طلبات', 'error'); return; }
             let csv = '\uFEFFرقم,تاريخ,مستلم,هاتف,عنوان,حالة,إجمالي,منتجات,توصيل,رسوم دفع,كوبون,طريقة دفع\n';
