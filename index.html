@@ -10952,7 +10952,7 @@ ${totals}
     var b=document.createElement('button');b.type='button';b.dataset.t=it.t;
     b.innerHTML='<i class="'+it.i+'"></i><span></span>';b.lastChild.textContent=it.l;
     if(it.b){var g=document.createElement('em');g.className='pbn-b';g.hidden=true;g.dataset.src=it.b;b.appendChild(g);}
-    b.addEventListener('click',function(){if(typeof window.switchTab==='function'){window.switchTab(it.t);window.scrollTo({top:0,behavior:'smooth'});}});
+    b.addEventListener('click',function(){if(typeof window.switchTab==='function'){window.switchTab(it.t);requestAnimationFrame(function(){var p=document.querySelector('.panel.active');var y=p?Math.max(0,Math.round(p.getBoundingClientRect().top+window.pageYOffset-8)):0;window.scrollTo({top:y,behavior:'smooth'});});}});
     nav.appendChild(b);
   });
   var more=document.createElement('button');more.type='button';more.innerHTML='<i class="fa-solid fa-ellipsis"></i><span></span>';more.lastChild.textContent=MORE;
