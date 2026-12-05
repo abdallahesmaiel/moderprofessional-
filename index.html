@@ -2472,6 +2472,7 @@ table{max-width:100%}
             <button class="tab" onclick="window.switchTab('vendors')"><i class="fa-solid fa-store"></i> التجار</button>
             <button class="tab" onclick="window.switchTab('approvals')"><i class="fa-solid fa-circle-check"></i> موافقات المنتجات <span class="tab-badge warning hidden" id="vxApprBadge">0</span></button>
             <button class="tab" onclick="window.switchTab('vinvoice')"><i class="fa-solid fa-file-invoice-dollar"></i> فاتورة تاجر</button>
+            <button class="tab" onclick="window.switchTab('cancels')"><i class="fa-solid fa-ban"></i> إلغاءات العملاء <span class="tab-badge hidden" id="cancelBadge">0</span></button>
         </div>
 
         <!-- ===== Panel: Orders ===== -->
@@ -3171,6 +3172,19 @@ table{max-width:100%}
                             <div class="contact-item"><i class="fa-solid fa-envelope"></i><div><div class="label">✉️ بريد</div><div class="value" id="previewEmail">غير محدد</div></div></div>
                         </div>
                     </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ===== Panel: Customer cancellations ===== -->
+        <div class="panel" id="panel-cancels">
+            <div class="card">
+                <div class="card-header">
+                    <div class="card-title"><i class="fa-solid fa-ban"></i> إلغاءات العملاء <span style="font-size:11px;color:var(--text-muted);font-weight:600;">(تختفي وتُحذف من قاعدة البيانات بعد 24 ساعة)</span></div>
+                    <button class="btn btn-outline btn-sm" onclick="window.refreshCancellations()"><i class="fa-solid fa-rotate"></i> تحديث</button>
+                </div>
+                <div class="messages-grid" id="cancelsList">
+                    <div class="empty-state"><i class="fa-solid fa-ban"></i><h3>لا توجد إلغاءات</h3></div>
                 </div>
             </div>
         </div>
@@ -6719,6 +6733,100 @@ table{max-width:100%}
                     cancelTimers(o.id);
                 }
             }
+        }
+
+        // ============================================================
+        // ===== إلغاءات العملاء (cancellationNotices) =====
+        // يكتبها المتجر من السيرفر عند إلغاء العميل، وتُحذف تلقائيًا بعد 24 ساعة
+        // (تنظيف فوري عند فتح اللوحة + فحص كل دقيقة + كرون يومي على السيرفر).
+        // ============================================================
+        let allCancels = [];
+        let cancelsListenerOn = false;
+
+        function cancelsBadge() {
+            const b = document.getElementById('cancelBadge');
+            if (!b) return;
+            const n = allCancels.length;
+            b.textContent = n > 99 ? '99+' : String(n);
+            b.classList.toggle('hidden', n === 0);
+        }
+
+        function cancelsExpired(list) {
+            const now = Date.now();
+            return list.filter(c => Number(c.expiresAt || 0) > 0 && Number(c.expiresAt) <= now);
+        }
+
+        function deleteCancelRows(list) {
+            if (!database) return;
+            list.forEach(c => { try { remove(ref(database, 'cancellationNotices/' + c.id)).catch(() => {}); } catch (_) {} });
+        }
+
+        function renderCancels() {
+            const c = document.getElementById('cancelsList');
+            if (!c) return;
+            if (!allCancels.length) {
+                c.innerHTML = '<div class="empty-state"><i class="fa-solid fa-ban"></i><h3>لا توجد إلغاءات</h3><p style="font-size:12px;color:var(--text-muted);margin-top:6px;">تظهر هنا الطلبات التي يلغيها العملاء، وتُحذف تلقائيًا بعد 24 ساعة.</p></div>';
+                return;
+            }
+            const now = Date.now();
+            c.innerHTML = allCancels.map(o => {
+                const when = o.cancelledAt ? new Date(o.cancelledAt).toLocaleString('ar-EG') : '';
+                const mins = Math.max(0, Math.round((Number(o.expiresAt || 0) - now) / 60000));
+                const left = mins >= 60 ? (Math.floor(mins / 60) + ' ساعة ' + (mins % 60) + ' دقيقة') : (mins + ' دقيقة');
+                const shortId = escapeHtml(String(o.shortId || String(o.orderId || '').slice(-8)));
+                return `<div class="message-card unread">
+                    <div class="msg-header">
+                        <span class="msg-sender"><i class="fa-solid fa-ban" style="color:#e74c3c;"></i> إلغاء من العميل — طلب #${shortId}</span>
+                        <span class="msg-date">${escapeHtml(when)}</span>
+                    </div>
+                    <div class="msg-subject">${escapeHtml(o.name || 'بدون اسم')} — ${escapeHtml(o.phone || 'بدون رقم')}</div>
+                    <div class="msg-body">الإجمالي: ${(Number(o.total || 0)).toFixed(2)} ج</div>
+                    <div style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-top:10px;">
+                        <span style="font-size:11px;color:var(--text-muted);"><i class="fa-regular fa-clock"></i> يتبقى ${left} ثم يُحذف تلقائيًا</span>
+                        <button class="btn btn-danger btn-sm" onclick="window.deleteCancelNotice('${escapeHtml(String(o.id))}')"><i class="fa-solid fa-trash"></i> حذف</button>
+                    </div>
+                </div>`;
+            }).join('');
+        }
+
+        window.deleteCancelNotice = async function(id) {
+            if (!id || !database) return;
+            let okGo = true;
+            try { okGo = await window.proConfirm('حذف إشعار الإلغاء نهائيًا من قاعدة البيانات؟'); } catch (_) { okGo = true; }
+            if (!okGo) return;
+            try {
+                await remove(ref(database, 'cancellationNotices/' + id));
+                allCancels = allCancels.filter(c => c.id !== id);
+                renderCancels(); cancelsBadge();
+                showToast('🗑️ تم حذف الإشعار');
+            } catch (e) { showToast('❌ تعذر الحذف', 'error'); }
+        };
+
+        window.refreshCancellations = function() { renderCancels(); cancelsBadge(); };
+
+        function setupCancellations() {
+            if (cancelsListenerOn || !database) return;
+            cancelsListenerOn = true;
+            onValue(ref(database, 'cancellationNotices'), (snap) => {
+                const d = snap.val() || {};
+                allCancels = Object.keys(d).map(k => ({ id: k, ...d[k] }))
+                    .filter(o => !(Number(o.expiresAt || 0) > 0 && Number(o.expiresAt) <= Date.now()))
+                    .sort((a, b) => (b.cancelledAt || 0) - (a.cancelledAt || 0));
+                renderCancels(); cancelsBadge();
+                // حذف ما انتهت مدته (24 ساعة) من قاعدة البيانات فورًا عند فتح اللوحة
+                deleteCancelRows(cancelsExpired(Object.keys(d).map(k => ({ id: k, ...d[k] }))));
+            }, (err) => {
+                // القواعد تمنع القراءة قبل نشر قواعد cancellationNotices: نُسجّل بهدوء بدل إغراق الكونسول
+                console.warn('cancellationNotices read failed:', err && err.code);
+            });
+            // فحص دوري: يخفي المنتهي ويحذفه من قاعدة البيانات حتى بدون تغيير في البيانات
+            setInterval(() => {
+                const expired = cancelsExpired(allCancels);
+                if (!expired.length) return;
+                deleteCancelRows(expired);
+                allCancels = allCancels.filter(c => !expired.some(e => e.id === c.id));
+                renderCancels(); cancelsBadge();
+            }, 60000);
         }
 
         function setupOrders() {
@@ -10507,7 +10615,7 @@ ${totals}
         window.switchTab = function(n) {
             document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
             document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
-            const tabs = ['orders','invoice','pos','products','add','coupons','wallets','about','contact','messages','logo','flashsale','promo','analytics','returns','vendors','approvals','vinvoice'];
+            const tabs = ['orders','invoice','pos','products','add','coupons','wallets','about','contact','messages','logo','flashsale','promo','analytics','returns','vendors','approvals','vinvoice','cancels'];
             const idx = tabs.indexOf(n);
             const at = document.querySelectorAll('.tab');
             if (idx >= 0 && at[idx]) at[idx].classList.add('active');
@@ -10752,6 +10860,7 @@ ${totals}
             // تحميل إعداد الرسائل أولاً حتى لا تُرسل رسالة تلقائية قبل معرفة حالة زر التفعيل/الإيقاف.
             await Promise.allSettled([loadMessageAutomationSettings(), loadInvoiceSettings()]);
             if (!window._ordersSetup) { setupOrders(); window._ordersSetup = true; }
+            if (!window._cancelsSetup) { setupCancellations(); window._cancelsSetup = true; }
             setupVendorListeners();
             setupPushDatabaseNotifications();
             updateNotificationButton();
