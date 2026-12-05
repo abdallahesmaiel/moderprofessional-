@@ -6789,6 +6789,13 @@ table{max-width:100%}
             }).join('');
         }
 
+        let cancelsErrorShown = false;
+        function cancelsReadError(err) {
+            const c = document.getElementById('cancelsList');
+            if (c) c.innerHTML = '<div class="empty-state"><i class="fa-solid fa-triangle-exclamation" style="color:#e67e22;"></i><h3>تعذر قراءة إشعارات الإلغاء</h3><p style="font-size:12px;color:var(--text-muted);margin-top:6px;line-height:1.9;">قواعد Firebase لا تسمح بقراءة <b>cancellationNotices</b> بعد.<br>الإلغاءات تصل على واتساب، لكنها لن تظهر هنا حتى تُنشر القواعد.</p></div>';
+            if (!cancelsErrorShown) { cancelsErrorShown = true; try { showToast('⚠️ إشعارات الإلغاء غير مقروءة — راجع قواعد Firebase', 'error'); } catch (_) {} }
+        }
+
         window.deleteCancelNotice = async function(id) {
             if (!id || !database) return;
             let okGo = true;
@@ -6816,8 +6823,9 @@ table{max-width:100%}
                 // حذف ما انتهت مدته (24 ساعة) من قاعدة البيانات فورًا عند فتح اللوحة
                 deleteCancelRows(cancelsExpired(Object.keys(d).map(k => ({ id: k, ...d[k] }))));
             }, (err) => {
-                // القواعد تمنع القراءة قبل نشر قواعد cancellationNotices: نُسجّل بهدوء بدل إغراق الكونسول
+                // القواعد تمنع القراءة قبل نشر قواعد cancellationNotices: فشل ظاهر وليس صامتًا
                 console.warn('cancellationNotices read failed:', err && err.code);
+                cancelsReadError(err);
             });
             // فحص دوري: يخفي المنتهي ويحذفه من قاعدة البيانات حتى بدون تغيير في البيانات
             setInterval(() => {
