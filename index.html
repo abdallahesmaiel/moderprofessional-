@@ -4748,6 +4748,27 @@ table{max-width:100%}
             return false;
         }
 
+        // إشعار صاحب المتجر على واتساب عند رفض الطلب (CallMeBot عبر /api/notify-cancel).
+        // لا يوقف الرفض لو فشل، ولا يخضع لإعدادات إيقاف رسائل العملاء.
+        async function notifyOwnerRejected(o) {
+            try {
+                const u = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser : null;
+                if (!u || !o) return false;
+                const t = await u.getIdToken();
+                const r = await fetch('/api/notify-cancel', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + t },
+                    body: JSON.stringify({
+                        orderId: o.id || '', name: o.recipientName || '', phone: o.phone || '',
+                        total: o.total || 0, reason: o.rejectionReason || '', details: o.rejectionDetails || ''
+                    })
+                });
+                const j = await r.json().catch(() => null);
+                addToMessageLog(o.phone || 'المالك', 'إشعار المالك', !!(j && j.sent), (j && j.sent) ? 'CallMeBot ✓' : ('لم يُرسل' + (j && j.reason ? ': ' + j.reason : '')));
+                return !!(j && j.sent);
+            } catch (e) { addToMessageLog(o && o.phone || 'المالك', 'إشعار المالك', false, 'خطأ: ' + (e && e.message)); return false; }
+        }
+
         // ============================================================
         // ===== Message Log =====
         // ============================================================
@@ -6746,7 +6767,7 @@ table{max-width:100%}
                                 await sendWhatsApp(o.phone, msgDelivered(o), 'تسليم'); 
                                 await updateMonthlySales(); 
                             }
-                            else if (o.status === 'rejected') { await recordRejectedAnalytics(o); await sendWhatsApp(o.phone, msgRejected(o), 'رفض'); }
+                            else if (o.status === 'rejected') { await recordRejectedAnalytics(o); await sendWhatsApp(o.phone, msgRejected(o), 'رفض'); notifyOwnerRejected(o); }
                             if (['accepted','delivering','delivered','rejected','returned'].includes(o.status)) reconcileVendorParts();
                         }, 300);
                     }
