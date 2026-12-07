@@ -3965,6 +3965,61 @@ table{max-width:100%}
         let pushToken = '';
         try { pushToken = localStorage.getItem('admin_fcm_token') || ''; } catch (_) {}
         const FCM_VAPID_KEY = 'BBewszrMAow4Jtcb1B8TxTQRKsWgaTTHJYT1z-73DqlUkpnsMeMuoEE7qHLaoELdM68RgSjAu7aZcwqCvjuRHqs'; // Firebase Web Push VAPID public key.
+
+        // ===== تنبيهات الطلبات على تليفون صاحب المتجر (Web Push من المتجر) =====
+        // المتجر يبعت كل طلب جديد لكل صف في pushSubs. الصفوف بتتكتب من هنا بصلاحية
+        // الأدمن المسجّل دخوله، فمش محتاج مفتاح بوت في إعدادات Vercel.
+        // مفتاح VAPID لازم يكون نفس مفتاح المتجر، وإلا Google يرفض الإرسال.
+        const ORDER_PUSH_VAPID_KEY = 'BPBjPY6hA-mxx72IkGyYry0dqO0lcctmCuzjYPnS_MKNMiloc_oHWkv3koD6ohelx1IfdN4cX2C_y2Rue1YhhxU';
+        const ORDER_PUSH_ROOT = 'pushSubs';
+
+        function orderPushKeyToU8(base64) {
+            const pad = new Array(5 - (base64.length % 4 || 4)).join('=');
+            const s = (base64 + pad).replace(/-/g, '+').replace(/_/g, '/');
+            const raw = atob(s);
+            const out = new Uint8Array(raw.length);
+            for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+            return out;
+        }
+
+        function orderPushSubId(endpoint) {
+            return crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(endpoint)))
+                .then(buf => Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 40));
+        }
+
+        // يشترك في Web Push بمفتاح المتجر ويكتب الصف في pushSubs.
+        // لو الجهاز عليه اشتراك قديم بمفتاح تاني (مفتاح Firebase Messaging) بنستبدله،
+        // لأن تسجيل واحد ما بيقدرش يحمل اشتراكين.
+        async function ensureOrderAlertSubscription(registration) {
+            if (!database || !currentUser?.uid) return { ok: false, reason: 'no_user' };
+            if (!registration || !('PushManager' in window)) return { ok: false, reason: 'unsupported' };
+            if (!('Notification' in window) || Notification.permission !== 'granted') return { ok: false, reason: 'permission' };
+            try {
+                const wanted = orderPushKeyToU8(ORDER_PUSH_VAPID_KEY);
+                let sub = await registration.pushManager.getSubscription();
+                if (sub) {
+                    const cur = sub.options && sub.options.applicationServerKey ? new Uint8Array(sub.options.applicationServerKey) : null;
+                    const same = cur && cur.length === wanted.length && cur.every((v, i) => v === wanted[i]);
+                    if (!same) { await sub.unsubscribe().catch(() => {}); sub = null; }
+                }
+                if (!sub) {
+                    sub = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: wanted });
+                }
+                const json = sub.toJSON();
+                const id = await orderPushSubId(json.endpoint);
+                await set(ref(database, `${ORDER_PUSH_ROOT}/${id}`), {
+                    endpoint: json.endpoint,
+                    keys: { p256dh: json.keys.p256dh, auth: json.keys.auth },
+                    label: 'admin',
+                    ua: (navigator.userAgent || '').slice(0, 200),
+                    createdAt: Date.now()
+                });
+                return { ok: true, id };
+            } catch (e) {
+                console.warn('Order alert subscription failed:', e);
+                return { ok: false, reason: (e && e.message) || 'error' };
+            }
+        }
         const PUSH_TOKEN_ROOT = 'adminNotificationTokens';
         const knownOrderIds = new Set();
         const knownReturnRequestIds = new Set();
@@ -4106,26 +4161,33 @@ table{max-width:100%}
                     return;
                 }
 
-                const ready = await initFirebaseMessaging();
-                if (!ready) {
-                    showToast('⚠️ Firebase Messaging غير متاح على هذا المتصفح', 'warning');
-                    return;
-                }
-
-                const options = { serviceWorkerRegistration: sw };
-                if (FCM_VAPID_KEY) options.vapidKey = FCM_VAPID_KEY;
-
-                const token = await getToken(messaging, options);
-                if (!token) {
-                    showToast('⚠️ تعذر الحصول على رمز الإشعارات', 'warning');
-                    return;
-                }
-
-                pushToken = token;
-                try { localStorage.setItem('admin_fcm_token', token); } catch (_) {}
-                await savePushToken(token);
+                // ١) تنبيهات الطلبات على هذا الجهاز — ده اللي المتجر بيبعت عليه فعلًا.
+                const orderAlerts = await ensureOrderAlertSubscription(sw);
                 updateNotificationButton();
-                showToast('🔔 تم تفعيل إشعارات الطلبات والمرتجعات والمخزون');
+
+                // ٢) رمز Firebase Messaging القديم: لو فشل مايمنعش تنبيهات الطلبات.
+                try {
+                    const ready = await initFirebaseMessaging();
+                    if (ready) {
+                        const options = { serviceWorkerRegistration: sw };
+                        if (FCM_VAPID_KEY) options.vapidKey = FCM_VAPID_KEY;
+                        const token = await getToken(messaging, options);
+                        if (token) {
+                            pushToken = token;
+                            try { localStorage.setItem('admin_fcm_token', token); } catch (_) {}
+                            await savePushToken(token);
+                        }
+                    }
+                } catch (e) {
+                    console.warn('FCM token unavailable (order alerts unaffected):', e);
+                }
+
+                updateNotificationButton();
+                if (orderAlerts && orderAlerts.ok) {
+                    showToast('🔔 تم تفعيل تنبيهات الطلبات على هذا الجهاز');
+                } else {
+                    showToast('⚠️ الإشعارات مفعّلة لكن تعذر تسجيل الجهاز لتنبيهات الطلبات: ' + ((orderAlerts && orderAlerts.reason) || 'خطأ غير معروف'), 'warning');
+                }
                 updateNotificationButton();
             } catch (e) {
                 console.error('Enable notifications failed:', e);
@@ -10756,6 +10818,10 @@ ${totals}
             setupPushDatabaseNotifications();
             updateNotificationButton();
             if ('Notification' in window && Notification.permission === 'granted') {
+                // تأكيد صف pushSubs عند كل فتح للوحة (لو المستخدم مسح بيانات الموقع أو غيّر الجهاز)
+                getPushServiceWorkerRegistration()
+                    .then(sw => { if (sw) return ensureOrderAlertSubscription(sw); })
+                    .catch(e => console.warn('Order alert re-subscribe failed:', e));
                 initFirebaseMessaging().then(async (ok) => {
                     if (!ok) return;
                     const sw = await getPushServiceWorkerRegistration();
