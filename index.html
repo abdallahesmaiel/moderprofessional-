@@ -3160,6 +3160,10 @@ table{max-width:100%}
                             <input type="text" id="contactFacebook" class="form-input" placeholder="https://facebook.com/..." dir="ltr">
                         </div>
                         <div class="form-group">
+                            <label class="form-label">📷 رابط إنستجرام <small style="color:var(--text-muted);font-weight:600;">(اختياري)</small></label>
+                            <input type="text" id="contactInstagram" class="form-input" placeholder="https://instagram.com/..." dir="ltr">
+                        </div>
+                        <div class="form-group">
                             <label class="form-label">✉️ البريد الإلكتروني</label>
                             <input type="email" id="contactEmail" class="form-input" placeholder="info@professional.com" dir="ltr">
                         </div>
@@ -3170,6 +3174,7 @@ table{max-width:100%}
                             <div class="contact-item"><i class="fa-solid fa-phone"></i><div><div class="label">📞 هاتف</div><div class="value" id="previewPhone">غير محدد</div></div></div>
                             <div class="contact-item"><i class="fa-brands fa-whatsapp" style="color:#25D366;"></i><div><div class="label">💬 واتساب</div><div class="value" id="previewWhatsapp">غير محدد</div></div></div>
                             <div class="contact-item"><i class="fa-brands fa-facebook" style="color:#1877F2;"></i><div><div class="label">📘 فيسبوك</div><div class="value" id="previewFacebook">غير محدد</div></div></div>
+                            <div class="contact-item"><i class="fa-brands fa-instagram" style="color:#E1306C;"></i><div><div class="label">📷 إنستجرام</div><div class="value" id="previewInstagram">غير محدد</div></div></div>
                             <div class="contact-item"><i class="fa-solid fa-envelope"></i><div><div class="label">✉️ بريد</div><div class="value" id="previewEmail">غير محدد</div></div></div>
                         </div>
                     </div>
@@ -4892,6 +4897,7 @@ table{max-width:100%}
                     document.getElementById('contactPhone').value = d.phone || '';
                     document.getElementById('contactWhatsapp').value = d.whatsapp || '';
                     document.getElementById('contactFacebook').value = d.facebook || '';
+                    document.getElementById('contactInstagram').value = d.instagram || '';
                     document.getElementById('contactEmail').value = d.email || '';
                     updateContactPreview();
                 }
@@ -4901,17 +4907,19 @@ table{max-width:100%}
             document.getElementById('previewPhone').textContent = document.getElementById('contactPhone').value || 'غير محدد';
             document.getElementById('previewWhatsapp').textContent = document.getElementById('contactWhatsapp').value || 'غير محدد';
             document.getElementById('previewFacebook').textContent = document.getElementById('contactFacebook').value || 'غير محدد';
+            document.getElementById('previewInstagram').textContent = document.getElementById('contactInstagram').value || 'غير محدد';
             document.getElementById('previewEmail').textContent = document.getElementById('contactEmail').value || 'غير محدد';
         }
         window.saveContactSettings = async function() {
             const phone = document.getElementById('contactPhone').value?.trim() || '';
             const whatsapp = document.getElementById('contactWhatsapp').value?.trim() || '';
             const facebook = document.getElementById('contactFacebook').value?.trim() || '';
+            const instagram = document.getElementById('contactInstagram').value?.trim() || '';
             const email = document.getElementById('contactEmail').value?.trim() || '';
             const restore = setButtonLoading(document.activeElement, 'جاري الحفظ...');
             showPageLoading('جاري حفظ "تواصل معنا"...');
             try {
-                await set(ref(database, 'settings/contact'), { phone, whatsapp, facebook, email, updatedAt: Date.now() });
+                await set(ref(database, 'settings/contact'), { phone, whatsapp, facebook, instagram, email, updatedAt: Date.now() });
                 showToast('✅ تم الحفظ');
             } catch (e) { showToast('❌ فشل الحفظ', 'error'); }
             finally { restore?.(); hidePageLoading(); }
@@ -10646,6 +10654,7 @@ ${totals}
         document.getElementById('contactPhone')?.addEventListener('input', updateContactPreview);
         document.getElementById('contactWhatsapp')?.addEventListener('input', updateContactPreview);
         document.getElementById('contactFacebook')?.addEventListener('input', updateContactPreview);
+        document.getElementById('contactInstagram')?.addEventListener('input', updateContactPreview);
         document.getElementById('contactEmail')?.addEventListener('input', updateContactPreview);
 
         document.getElementById('prodImageInput')?.addEventListener('change', async function(e) {
