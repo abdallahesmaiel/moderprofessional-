@@ -83,12 +83,13 @@ try {
    ============================================================ */
 
 const CACHE_NAME =
-  'professional-store-pwa-v7';
+  'professional-store-pwa-v8';
 
 const CORE = [
   './',
   './index.html',
-  './manifest.json'
+  './manifest.json',
+  './login-mark.png'
 ];
 
 

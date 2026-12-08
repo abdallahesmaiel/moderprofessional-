@@ -158,7 +158,7 @@
         }
         
         .login-box .logo-big:hover { transform: scale(1.05); }
-        .login-box .logo-big img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; }
+        .login-box .logo-big img { width: 100%; height: 100%; object-fit: contain; border-radius: 0; }
         
         .login-box h1 {
             font-size: clamp(28px, 6vw, 34px);
@@ -2370,7 +2370,7 @@ table{max-width:100%}
     <!-- ===== Login ===== -->
     <div id="loginFullscreen" class="login-fullscreen">
         <div class="login-box">
-            <div class="logo-big" id="loginLogo">🏪</div>
+            <div class="logo-big" id="loginLogo"><img src="./login-mark.png" alt="لوحة تحكم بروفيشنال" width="512" height="512" decoding="async" onerror="this.style.display='none'"></div>
             <h1>Professional</h1>
             <p class="subtitle">لوحة تحكم المدير</p>
             <input type="email" id="loginEmail" class="login-input" placeholder="البريد الإلكتروني" dir="ltr" autocomplete="email">
@@ -8283,8 +8283,10 @@ table{max-width:100%}
         // ============================================================
         // ===== Logo =====
         // ============================================================
+        // الشاشة الأولى في اللوحة ليها علامتها الثابتة (login-mark.png - حرف A الدهبي على أسود)،
+        // فالصورة اللي يرفعها من الإعدادات تظهر في لوحة التحكم نفسها ومش بتستبدل علامة شاشة الدخول.
         function updateLogo(url) {
-            ['adminLogoDisplay','loginLogo','logoPreviewLarge'].forEach(id => {
+            ['adminLogoDisplay','logoPreviewLarge'].forEach(id => {
                 const el = document.getElementById(id);
                 if (el) el.innerHTML = `<img src="${url}" style="width:100%;height:100%;object-fit:cover;border-radius:50%;" alt="Logo" onerror="this.parentElement.innerHTML='🏪'">`;
             });
