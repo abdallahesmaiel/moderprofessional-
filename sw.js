@@ -60,7 +60,7 @@ try {
     self.registration.showNotification(title, {
       body,
       icon: data.icon || notification.icon || './icon-192.png',
-      badge: data.badge || './icon-72.png',
+      badge: data.badge || './notification-96.png',
       tag: data.tag || `admin-${Date.now()}`,
       renotify: true,
       requireInteraction: false,
@@ -83,7 +83,7 @@ try {
    ============================================================ */
 
 const CACHE_NAME =
-  'professional-store-pwa-v5';
+  'professional-store-pwa-v6';
 
 const CORE = [
   './',
@@ -530,7 +530,7 @@ async function handlePushNotification(
 
     notification.badge ||
 
-    './icon-192.png';
+    './notification-96.png';
 
 
   /* ==========================================================
@@ -1149,7 +1149,7 @@ async function showLocalNotification(
 
   const badge =
     message.badge ||
-    './icon-192.png';
+    './notification-96.png';
 
 
   const url =
