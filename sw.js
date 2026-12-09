@@ -59,8 +59,8 @@ try {
 
     self.registration.showNotification(title, {
       body,
-      icon: data.icon || notification.icon || './icon-192.png',
-      badge: data.badge || './notification-96.png',
+      icon: './notification-icon-512.png',
+      badge: './notification-96.png',
       tag: data.tag || `admin-${Date.now()}`,
       renotify: true,
       requireInteraction: false,
@@ -83,7 +83,7 @@ try {
    ============================================================ */
 
 const CACHE_NAME =
-  'professional-store-pwa-v8';
+  'professional-admin-pwa-v10';
 
 const CORE = [
   './',
@@ -510,15 +510,11 @@ async function handlePushNotification(
      ICON
      ========================================================== */
 
+  /* The admin always shows its own A-cart, never the store's P-cart that
+     arrives in the order payload. */
   const icon =
 
-    data.icon ||
-
-    notification.icon ||
-
-    payload.icon ||
-
-    './icon-192.png';
+    './notification-icon-512.png';
 
 
   /* ==========================================================
@@ -526,10 +522,6 @@ async function handlePushNotification(
      ========================================================== */
 
   const badge =
-
-    data.badge ||
-
-    notification.badge ||
 
     './notification-96.png';
 
@@ -1144,12 +1136,10 @@ async function showLocalNotification(
 
 
   const icon =
-    message.icon ||
-    './icon-192.png';
+    './notification-icon-512.png';
 
 
   const badge =
-    message.badge ||
     './notification-96.png';
 
 
