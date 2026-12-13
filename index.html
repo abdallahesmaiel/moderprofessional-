@@ -187,6 +187,17 @@
         
         .login-input:focus { outline: none; border-color: var(--gold-500); box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.1); }
         .login-input::placeholder { color: var(--text-muted); }
+
+        /* عين إظهار / إخفاء كلمة المرور */
+        .pw-field { position: relative; margin-bottom: 16px; }
+        .pw-field .login-input { margin-bottom: 0; padding-left: 46px; }
+        .pw-eye {
+            position: absolute; left: 8px; top: 50%; transform: translateY(-50%);
+            background: transparent; border: 0; color: var(--text-muted);
+            font-size: 16px; line-height: 1; padding: 8px; border-radius: 8px;
+            cursor: pointer; display: flex; align-items: center; justify-content: center;
+        }
+        .pw-eye:hover, .pw-eye:focus-visible { color: var(--text-primary); }
         
         .login-error { 
             display: none; 
@@ -2374,7 +2385,10 @@ table{max-width:100%}
             <h1>Professional</h1>
             <p class="subtitle">لوحة تحكم المدير</p>
             <input type="email" id="loginEmail" class="login-input" placeholder="البريد الإلكتروني" dir="ltr" autocomplete="email">
-            <input type="password" id="loginPassword" class="login-input" placeholder="كلمة المرور" dir="ltr" autocomplete="current-password">
+            <div class="pw-field">
+                <input type="password" id="loginPassword" class="login-input" placeholder="كلمة المرور" dir="ltr" autocomplete="current-password">
+                <button type="button" class="pw-eye" id="loginPasswordToggle" aria-label="إظهار كلمة المرور" title="إظهار كلمة المرور"><i class="fa-solid fa-eye"></i></button>
+            </div>
             <div id="loginError" class="login-error"></div>
             <button class="btn btn-gold btn-block" id="loginBtn"><i class="fa-solid fa-lock"></i> تسجيل الدخول</button>
         </div>
@@ -3943,7 +3957,7 @@ table{max-width:100%}
         // ============================================================
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
         import { getDatabase, ref, get, set, push, update, remove, onValue, runTransaction } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-database.js";
-        import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, setPersistence, browserLocalPersistence } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
+        import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, setPersistence, browserLocalPersistence, browserSessionPersistence } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
         import { getMessaging, getToken, onMessage, isSupported as isMessagingSupported } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-messaging.js";
 
         // ============================================================
@@ -10897,7 +10911,7 @@ ${totals}
             if (!firebaseReady || !auth) { if (er) { er.textContent = '❌ تعذر تشغيل Firebase'; er.style.display = 'block'; } return; }
             if (b) { b.disabled = true; b.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> جاري الدخول...'; }
             try {
-                await setPersistence(auth, browserLocalPersistence);
+                await setPersistence(auth, browserSessionPersistence);
                 const cred = await signInWithEmailAndPassword(auth, e, p);
                 const uid = cred?.user?.uid || '';
                 if (!ADMIN_UIDS.includes(uid)) { await signOut(auth).catch(() => {}); throw new Error('غير مصرح'); }
@@ -10909,16 +10923,50 @@ ${totals}
         };
         window.logoutAdmin = async () => { if (await window.proConfirm('هل تريد تسجيل الخروج من لوحة التحكم؟', { title: 'تسجيل الخروج', okText: 'خروج' })) { await signOut(auth); showToast('👋 تم الخروج', 'info'); } };
 
-        if (auth) {
-            onAuthStateChanged(auth, (u) => {
-                currentUser = u;
-                if (ADMIN_UIDS.includes(u?.uid)) showAdmin();
-                else showLogin();
-            }, (error) => {
-                currentUser = null; showLogin();
-                const er = document.getElementById('loginError');
-                if (er) { er.textContent = firebaseErrorMessage(error, '❌ تعذر التحقق'); er.style.display = 'block'; }
+        // عين إظهار / إخفاء كلمة المرور في شاشة الدخول
+        (function () {
+            const toggle = document.getElementById('loginPasswordToggle');
+            const field = document.getElementById('loginPassword');
+            if (!toggle || !field) return;
+            toggle.addEventListener('click', () => {
+                const show = field.type === 'password';
+                field.type = show ? 'text' : 'password';
+                toggle.innerHTML = `<i class="fa-solid fa-eye${show ? '-slash' : ''}"></i>`;
+                const label = show ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور';
+                toggle.setAttribute('aria-label', label);
+                toggle.setAttribute('title', label);
+                field.focus({ preventScroll: true });
             });
+        })();
+
+        // ===== الجلسة: اللوحة تطلب البريد وكلمة المرور كل مرة تُفتح =====
+        // الجلسة تتخزن في sessionStorage بدل التخزين الدائم، فبتنتهي مع قفل التطبيق/المتصفح.
+        // الإشعارات مش متأثرة: اشتراك Push محفوظ في المتصفح وصفه في pushSubs على السيرفر،
+        // ومش مربوط بجلسة الدخول، فالطلبات بتوصل عادي واللوحة مقفولة.
+        const ADMIN_SESSION_FLAG = 'pro_admin_session_v1';
+        function applyAuthState(u) {
+            currentUser = u;
+            if (ADMIN_UIDS.includes(u?.uid)) showAdmin();
+            else showLogin();
+        }
+        if (auth) {
+            (async () => {
+                let newSession = true;
+                try {
+                    newSession = !sessionStorage.getItem(ADMIN_SESSION_FLAG);
+                    sessionStorage.setItem(ADMIN_SESSION_FLAG, '1');
+                } catch (_) {}
+                try { if (typeof auth.authStateReady === 'function') await auth.authStateReady(); } catch (_) {}
+                // أول فتح بعد التحديث: نلغي الجلسة القديمة اللي كانت محفوظة بشكل دائم
+                if (newSession && auth.currentUser) { try { await signOut(auth); } catch (_) {} }
+                if (!auth.currentUser) { try { await setPersistence(auth, browserSessionPersistence); } catch (_) {} }
+                applyAuthState(auth.currentUser);
+                onAuthStateChanged(auth, (u) => applyAuthState(u), (error) => {
+                    currentUser = null; showLogin();
+                    const er = document.getElementById('loginError');
+                    if (er) { er.textContent = firebaseErrorMessage(error, '❌ تعذر التحقق'); er.style.display = 'block'; }
+                });
+            })();
         } else showLogin();
 
         // ============================================================
@@ -11058,96 +11106,162 @@ ${totals}
   window.addEventListener('resize',queue);queue();
 })();
 </script>
-<!-- ===== آلة حاسبة عائمة متطورة (قابلة للسحب وتغيير الحجم) ===== -->
 <style id="pro-calc-css">
-#proCalc{position:fixed;left:0;top:0;width:340px;height:520px;z-index:99000;display:none;flex-direction:column;direction:ltr;background:linear-gradient(180deg,#232334 0%,#15151e 100%);border:1px solid rgba(59,130,246,.55);border-radius:18px;box-shadow:0 24px 70px rgba(0,0,0,.7),0 0 0 1px rgba(0,0,0,.4);color:#f1f5f9;font-family:'Cairo',sans-serif;overflow:hidden;user-select:none;-webkit-user-select:none;outline:none;-webkit-tap-highlight-color:transparent}
-#proCalc.open{display:flex;animation:pcIn .18s ease-out}
-#proCalc.moving{box-shadow:0 30px 90px rgba(0,0,0,.85),0 0 0 2px rgba(59,130,246,.55)}
-@keyframes pcIn{from{opacity:0;transform:scale(.94)}to{opacity:1;transform:none}}
-.pc-head{flex:none;display:flex;align-items:center;gap:6px;padding:6px 8px 6px 12px;background:rgba(59,130,246,.1);border-bottom:1px solid #2d2d3d;cursor:grab;touch-action:none}
-#proCalc.moving .pc-head{cursor:grabbing}
-.pc-title{flex:1;min-width:0;display:flex;align-items:center;gap:8px;font-weight:800;font-size:14px;color:#7dd3fc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.pc-hb{flex:none;min-width:34px;height:34px;padding:0 8px;border:0;border-radius:10px;background:#2c2c40;color:#cbd5e1;font:700 12px 'Cairo',sans-serif;cursor:pointer;display:flex;align-items:center;justify-content:center}
-.pc-hb:active{filter:brightness(1.4)}
-.pc-hb.on{background:rgba(59,130,246,.25);color:#7dd3fc}
-.pc-hb.pc-x{background:rgba(239,68,68,.18);color:#fca5a5;font-size:22px;line-height:1;padding:0 10px}
-.pc-body{flex:1;min-height:0;display:flex;flex-direction:column;container-type:size;position:relative}
-.pc-disp{flex:0 0 clamp(72px,25cqh,210px);display:flex;flex-direction:column;justify-content:flex-end;gap:2px;padding:4px max(10px,3cqw) 6px;min-width:0;position:relative}
-.pc-m{position:absolute;left:max(10px,3cqw);top:6px;font-size:11px;font-weight:900;color:#c4b5fd;background:rgba(139,92,246,.18);padding:0 8px;border-radius:99px}
-.pc-m[hidden]{display:none}
-.pc-small{font-size:clamp(11px,min(3.4cqh,3.6cqw),17px);color:#94a3b8;min-height:1.5em;text-align:right;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;direction:ltr;font-weight:600}
-.pc-small.err{color:#fca5a5}
-.pc-big{font-size:calc(clamp(24px,min(10cqh,13cqw),76px) * var(--fit,1));font-weight:800;text-align:right;line-height:1.15;white-space:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;direction:ltr;color:#bae6fd}
-.pc-big::-webkit-scrollbar{display:none}
-.pc-keys{flex:1;min-height:0;display:flex;gap:max(5px,1.8cqmin);padding:0 max(6px,2cqmin) max(6px,2cqmin)}
-.pc-grid{flex:1;min-width:0;display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(6,1fr);gap:max(4px,1.6cqmin);touch-action:manipulation}
-.pc-sci{display:none}
-.pc-body.sci .pc-sci{display:grid;flex:1.05}
-.pc-k{border:0;border-radius:min(16px,max(8px,2.4cqmin));font-family:inherit;font-weight:700;font-size:clamp(11px,min(5.2cqh,calc(26cqw / var(--cols,4))),30px);color:#f1f5f9;background:#2a2a3d;cursor:pointer;padding:0;min-height:0;min-width:0;box-shadow:0 2px 0 rgba(0,0,0,.35);transition:filter .12s,transform .08s}
-.pc-sci .pc-k{font-size:clamp(10px,min(4.2cqh,calc(22cqw / var(--cols,4))),24px)}
-.pc-k:active{transform:scale(.94);filter:brightness(1.35)}
-@media (hover:hover){.pc-k:hover,.pc-hb:hover{filter:brightness(1.18)}}
-.pc-k.op{background:#4a3f26;color:#7dd3fc}
-.pc-k.fn{background:#232f4a;color:#93c5fd}
-.pc-k.clr{background:#4a2530;color:#fca5a5}
-.pc-k.mem{background:#2f2a4a;color:#c4b5fd}
-.pc-k.eq{background:linear-gradient(135deg,#1d4ed8,#2563eb,#3b82f6);color:#ffffff;grid-column:1/-1;font-size:clamp(16px,min(6.5cqh,9cqw),38px)}
-.pc-body.sci{--cols:8}
-.pc-hist{position:absolute;inset:0;z-index:4;background:rgba(18,18,26,.98);display:none;flex-direction:column}
-.pc-hist.show{display:flex}
-.pc-hh{flex:none;display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid #2d2d3d;font-weight:800;font-size:13px;color:#7dd3fc}
-.pc-hh span{flex:1}
-.pc-hl{flex:1;min-height:0;overflow-y:auto;padding:8px;display:flex;flex-direction:column;gap:6px;touch-action:pan-y;-webkit-overflow-scrolling:touch}
-.pc-hi{display:flex;flex-direction:column;align-items:flex-end;gap:2px;width:100%;border:1px solid #2d2d3d;background:#1e1e2a;color:inherit;border-radius:12px;padding:8px 12px;cursor:pointer;font-family:inherit}
-.pc-hi .e{font-size:12px;color:#94a3b8;direction:ltr;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pc-hi .r{font-size:18px;font-weight:800;color:#bae6fd;direction:ltr}
-.pc-hempty{margin:auto;color:#64748b;font-size:13px;font-weight:700}
-.pc-rz{position:absolute;z-index:6;touch-action:none}
-.pc-rz[data-d="n"]{top:0;left:22px;right:22px;height:8px;cursor:ns-resize}
-.pc-rz[data-d="s"]{bottom:0;left:22px;right:22px;height:10px;cursor:ns-resize}
-.pc-rz[data-d="e"]{right:0;top:22px;bottom:22px;width:8px;cursor:ew-resize}
-.pc-rz[data-d="w"]{left:0;top:22px;bottom:22px;width:8px;cursor:ew-resize}
-.pc-rz[data-d="ne"]{top:0;right:0;width:24px;height:24px;cursor:nesw-resize}
-.pc-rz[data-d="nw"]{top:0;left:0;width:24px;height:24px;cursor:nwse-resize}
-.pc-rz[data-d="se"]{bottom:0;right:0;width:26px;height:26px;cursor:nwse-resize;background:linear-gradient(135deg,transparent 52%,rgba(59,130,246,.75) 52% 58%,transparent 58% 70%,rgba(59,130,246,.75) 70% 76%,transparent 76%)}
-.pc-rz[data-d="sw"]{bottom:0;left:0;width:26px;height:26px;cursor:nesw-resize;background:linear-gradient(225deg,transparent 52%,rgba(59,130,246,.75) 52% 58%,transparent 58% 70%,rgba(59,130,246,.75) 70% 76%,transparent 76%)}
+#proCalc{position:fixed;left:0;top:0;width:320px;height:430px;max-width:calc(100vw - 12px);max-height:calc(100vh - 80px);z-index:99000;display:none;flex-direction:column;direction:ltr;background:linear-gradient(180deg,#151c2e 0%,#0a0e18 100%);border:1px solid rgba(37,99,235,.55);border-radius:18px;box-shadow:0 24px 60px rgba(0,0,0,.72),0 0 0 1px rgba(0,0,0,.45);color:#e9effb;font-family:'Cairo',system-ui,-apple-system,'Segoe UI',Tahoma,sans-serif;overflow:hidden;user-select:none;-webkit-user-select:none;outline:none;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+#proCalc.open{display:flex}
+#proCalc.moving,#proCalc.sizing{border-color:rgba(59,130,246,.95);box-shadow:0 28px 80px rgba(0,0,0,.85),0 0 0 2px rgba(59,130,246,.45)}
+#proCalc .pc-head{flex:0 0 auto;display:flex;align-items:center;gap:6px;padding:7px 8px;background:linear-gradient(180deg,rgba(37,99,235,.26),rgba(37,99,235,.07));border-bottom:1px solid rgba(37,99,235,.3);touch-action:none;cursor:move}
+#proCalc .pc-title{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:6px;font-size:12px;font-weight:800;color:#cfe0ff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#proCalc .pc-title i{color:#7cc4ff}
+#proCalc .pc-hb{flex:0 0 auto;height:28px;min-width:28px;padding:0 7px;border-radius:9px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.07);color:#c9d8f6;font-family:inherit;font-size:11.5px;font-weight:800;display:flex;align-items:center;justify-content:center;cursor:pointer;line-height:1}
+#proCalc .pc-hb:active{transform:scale(.94)}
+#proCalc .pc-hb.on{background:#2563eb;border-color:#60a5fa;color:#fff}
+#proCalc .pc-hb.pc-x{color:#ffa3b3;border-color:rgba(255,120,140,.45);font-size:15px;padding:0 9px}
+#proCalc .pc-disp{flex:0 0 auto;padding:9px 13px 8px;display:flex;flex-direction:column;justify-content:flex-end;gap:2px;text-align:right;background:rgba(255,255,255,.03);border-bottom:1px solid rgba(255,255,255,.07);min-height:82px}
+#proCalc .pc-expr{font-size:12px;color:#8ea3c6;min-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;direction:ltr;text-align:right}
+#proCalc .pc-res{font-size:clamp(24px,7.4vw,34px);font-weight:800;line-height:1.18;color:#f2f7ff;white-space:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;direction:ltr;text-align:right}
+#proCalc .pc-res::-webkit-scrollbar{display:none}
+#proCalc .pc-keys{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;gap:6px;padding:7px}
+#proCalc .pc-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;flex:1 1 auto;min-height:0}
+#proCalc .pc-main{grid-template-rows:repeat(6,minmax(0,1fr))}
+#proCalc .pc-sci{grid-template-rows:repeat(3,minmax(0,1fr));display:none}
+#proCalc.sci .pc-sci{display:grid}
+#proCalc .pc-k{border:0;border-radius:12px;font-family:inherit;font-weight:800;font-size:clamp(13px,4.1vw,19px);color:#e9effb;background:#1c2437;cursor:pointer;padding:0;min-height:0;min-width:0;display:flex;align-items:center;justify-content:center;transition:transform .06s,filter .1s}
+#proCalc .pc-k:active{transform:scale(.95);filter:brightness(1.3)}
+#proCalc .pc-k.op{background:#243b6b;color:#9ec5ff}
+#proCalc .pc-k.fn{background:#1d2a44;color:#8fb8f0;font-size:clamp(11px,3.4vw,15px)}
+#proCalc .pc-k.act{background:#3a2030;color:#ffb3c1}
+#proCalc .pc-k.eq{background:linear-gradient(135deg,#1d4ed8,#2563eb,#3b82f6);color:#fff;grid-column:1/-1;font-size:clamp(15px,4.6vw,22px)}
+#proCalc .pc-rz{position:absolute;right:0;bottom:0;width:26px;height:26px;z-index:6;touch-action:none;cursor:nwse-resize;background:linear-gradient(135deg,transparent 46%,rgba(96,165,250,.85) 46% 52%,transparent 52% 62%,rgba(96,165,250,.85) 62% 68%,transparent 68%)}
 @media (max-width:480px){#proCalcBtn{width:100%}}
-@media (prefers-reduced-motion:reduce){#proCalc.open{animation:none}}
 </style>
-<script>
+<script id="pro-calc-js">
 (function () {
   'use strict';
   if (window.__proCalcInit) return;
   window.__proCalcInit = true;
 
-  var KEY = 'pro_calc_v1', MINW = 250, MINH = 330;
-  var st = { x: null, y: null, w: null, h: null, sci: false, deg: true, mem: 0, hist: [] };
-  try { var sv = JSON.parse(localStorage.getItem(KEY) || '{}'); for (var k0 in sv) st[k0] = sv[k0]; } catch (_) {}
-  if (!Array.isArray(st.hist)) st.hist = [];
-  var save = function () { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (_) {} };
+  var KEY = 'pro_calc_v2';
+  var st = { x: null, y: null, w: 320, h: 430, sci: false, deg: true };
+  try { var sv = JSON.parse(localStorage.getItem(KEY) || '{}'); for (var k in sv) if (k in st) st[k] = sv[k]; } catch (_) {}
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (_) {} }
 
-  var expr = '', fresh = false, ans = 0, lastLine = '', flashMsg = '', flashErr = false, flashT = 0;
-  var isOpen = false, pushed = false;
+  var expr = '', ans = 0, isOpen = false;
 
-  /* ---------- DOM ---------- */
+  /* ---------- الحساب ---------- */
+  var FN = ['asin', 'acos', 'atan', 'sqrt', 'sin', 'cos', 'tan', 'log', 'ln', 'abs'];
+  function toRad(v) { return st.deg ? v * Math.PI / 180 : v; }
+  function fromRad(v) { return st.deg ? v * 180 / Math.PI : v; }
+  function factorial(n) {
+    if (n < 0 || Math.floor(n) !== n || n > 170) throw new Error('bad');
+    var r = 1; for (var i = 2; i <= n; i++) r *= i; return r;
+  }
+  function callFn(name, x) {
+    var r;
+    switch (name) {
+      case 'sin': r = Math.sin(toRad(x)); break;
+      case 'cos': r = Math.cos(toRad(x)); break;
+      case 'tan': r = Math.tan(toRad(x)); break;
+      case 'asin': if (x < -1 || x > 1) throw new Error('bad'); return fromRad(Math.asin(x));
+      case 'acos': if (x < -1 || x > 1) throw new Error('bad'); return fromRad(Math.acos(x));
+      case 'atan': return fromRad(Math.atan(x));
+      case 'sqrt': if (x < 0) throw new Error('bad'); return Math.sqrt(x);
+      case 'log': if (x <= 0) throw new Error('bad'); return Math.log10(x);
+      case 'ln': if (x <= 0) throw new Error('bad'); return Math.log(x);
+      case 'abs': return Math.abs(x);
+      default: throw new Error('bad');
+    }
+    return Math.abs(r) < 1e-13 ? 0 : r;
+  }
+  function tokenize(s) {
+    var T = [], i = 0, m;
+    while (i < s.length) {
+      var c = s.charAt(i);
+      if (c === ' ') { i++; continue; }
+      if ((m = /^(\d+\.?\d*|\.\d+)/.exec(s.slice(i)))) { T.push({ t: 'n', v: parseFloat(m[0]) }); i += m[0].length; continue; }
+      if (c === 'π') { T.push({ t: 'n', v: Math.PI }); i++; continue; }
+      var hit = null;
+      for (var j = 0; j < FN.length; j++) if (s.substr(i, FN[j].length) === FN[j]) { hit = FN[j]; break; }
+      if (hit) { T.push({ t: 'f', v: hit }); i += hit.length; continue; }
+      if (s.substr(i, 3) === 'Ans') { T.push({ t: 'n', v: ans }); i += 3; continue; }
+      if (c === 'e') { T.push({ t: 'n', v: Math.E }); i++; continue; }
+      if ('+−-×÷*/^!%'.indexOf(c) > -1) { T.push({ t: 'o', v: c === '−' ? '-' : c === '×' ? '*' : c === '÷' ? '/' : c }); i++; continue; }
+      if (c === '(' || c === ')') { T.push({ t: c }); i++; continue; }
+      throw new Error('bad');
+    }
+    return T;
+  }
+  function parse(s) {
+    var T = tokenize(s), p = 0;
+    function peek() { return T[p]; }
+    function eat(t, v) { var k = T[p]; if (!k || k.t !== t || (v !== undefined && k.v !== v)) throw new Error('bad'); p++; return k; }
+    function exprE() {
+      var v = termE();
+      while (peek() && peek().t === 'o' && (peek().v === '+' || peek().v === '-')) { var op = T[p++].v; var r = termE(); v = op === '+' ? v + r : v - r; }
+      return v;
+    }
+    function termE() {
+      var v = powE();
+      while (peek() && peek().t === 'o' && (peek().v === '*' || peek().v === '/')) { var op = T[p++].v; var r = powE(); v = op === '*' ? v * r : v / r; }
+      return v;
+    }
+    function powE() {
+      var v = unaryE();
+      if (peek() && peek().t === 'o' && peek().v === '^') { p++; var r = powE(); return Math.pow(v, r); }
+      return v;
+    }
+    function unaryE() {
+      if (peek() && peek().t === 'o' && (peek().v === '-' || peek().v === '+')) { var op = T[p++].v; var v = unaryE(); return op === '-' ? -v : v; }
+      return postE();
+    }
+    function postE() {
+      var v = atomE();
+      while (peek() && peek().t === 'o' && (peek().v === '!' || peek().v === '%')) { var op = T[p++].v; v = op === '!' ? factorial(v) : v / 100; }
+      return v;
+    }
+    function atomE() {
+      var k = peek();
+      if (!k) throw new Error('bad');
+      if (k.t === 'n') { p++; return k.v; }
+      if (k.t === 'f') { p++; eat('('); var v = exprE(); eat(')'); return callFn(k.v, v); }
+      if (k.t === '(') { p++; var v2 = exprE(); eat(')'); return v2; }
+      throw new Error('bad');
+    }
+    var out = exprE();
+    if (p < T.length) throw new Error('bad');
+    return out;
+  }
+  function compute(src) {
+    var v = parse(src);
+    if (!isFinite(v)) throw new Error('bad');
+    return parseFloat(v.toPrecision(12));
+  }
+  function fmt(v) {
+    if (v === null || v === undefined || v !== v) return '0';
+    var a = Math.abs(v);
+    if (a !== 0 && (a >= 1e13 || a < 1e-9)) return v.toExponential(8).replace(/\.?0+e/, 'e');
+    var s = String(parseFloat(v.toPrecision(12)));
+    return s;
+  }
+
+  /* ---------- الواجهة ---------- */
   var MAIN = [
-    ['AC', 'clr', 'act', 'ac'], ['⌫', 'clr', 'act', 'bs'], ['%', 'op', 'op', '%'], ['÷', 'op', 'op', '÷'],
-    ['7', 'num', 'ins', '7'], ['8', 'num', 'ins', '8'], ['9', 'num', 'ins', '9'], ['×', 'op', 'op', '×'],
-    ['4', 'num', 'ins', '4'], ['5', 'num', 'ins', '5'], ['6', 'num', 'ins', '6'], ['−', 'op', 'op', '−'],
-    ['1', 'num', 'ins', '1'], ['2', 'num', 'ins', '2'], ['3', 'num', 'ins', '3'], ['+', 'op', 'op', '+'],
-    ['(', 'fn', 'ins', '('], ['0', 'num', 'ins', '0'], [')', 'fn', 'ins', ')'], ['.', 'num', 'ins', '.'],
-    ['=', 'eq', 'act', 'eq']
+    ['AC','act','ac'],['⌫','act','bs'],['%','fn','ins','%'],['÷','op','ins','÷'],
+    ['7','num','ins','7'],['8','num','ins','8'],['9','num','ins','9'],['×','op','ins','×'],
+    ['4','num','ins','4'],['5','num','ins','5'],['6','num','ins','6'],['−','op','ins','−'],
+    ['1','num','ins','1'],['2','num','ins','2'],['3','num','ins','3'],['+','op','ins','+'],
+    ['(','fn','ins','('],['0','num','ins','0'],[')','fn','ins',')'],['.','num','ins','.'],
+    ['=','eq','eq','']
   ];
   var SCI = [
-    ['sin', 'fn', 'fnc', 'sin('], ['cos', 'fn', 'fnc', 'cos('], ['tan', 'fn', 'fnc', 'tan('], ['π', 'fn', 'ins', 'π'],
-    ['sin⁻¹', 'fn', 'fnc', 'asin('], ['cos⁻¹', 'fn', 'fnc', 'acos('], ['tan⁻¹', 'fn', 'fnc', 'atan('], ['e', 'fn', 'ins', 'e'],
-    ['log', 'fn', 'fnc', 'log('], ['ln', 'fn', 'fnc', 'ln('], ['√', 'fn', 'fnc', '√('], ['x²', 'fn', 'op', '^2'],
-    ['xʸ', 'fn', 'op', '^'], ['x!', 'fn', 'op', '!'], ['1/x', 'fn', 'fnc', '1/('], ['|x|', 'fn', 'fnc', 'abs('],
-    ['MC', 'mem', 'act', 'mc'], ['MR', 'mem', 'act', 'mr'], ['M+', 'mem', 'act', 'mp'], ['M−', 'mem', 'act', 'mm'],
-    ['Ans', 'fn', 'ins', 'Ans'], ['10ˣ', 'fn', 'fnc', '10^('], ['±', 'op', 'act', 'neg'], ['نسخ', 'mem', 'act', 'copy']
+    ['sin','fn','ins','sin('],['cos','fn','ins','cos('],['tan','fn','ins','tan('],['√','fn','ins','sqrt('],
+    ['log','fn','ins','log('],['ln','fn','ins','ln('],['x²','fn','ins','^2'],['xʸ','fn','ins','^'],
+    ['π','fn','ins','π'],['e','fn','ins','e'],['x!','fn','ins','!'],['DEG','fn','deg','']
   ];
-  function keysHtml(a) {
-    return a.map(function (k) { return '<button type="button" class="pc-k ' + k[1] + '" data-t="' + k[2] + '" data-v="' + k[3] + '">' + k[0] + '</button>'; }).join('');
+  function keys(list) {
+    return list.map(function (k) {
+      return '<button type="button" class="pc-k ' + k[1] + '" data-a="' + k[2] + '" data-v="' + (k[3] || '') + '">' + k[0] + '</button>';
+    }).join('');
   }
 
   var root = document.createElement('div');
@@ -11155,411 +11269,156 @@ ${totals}
   root.setAttribute('role', 'dialog'); root.setAttribute('aria-label', 'آلة حاسبة');
   root.innerHTML =
     '<div class="pc-head"><div class="pc-title"><i class="fa-solid fa-calculator"></i><span>الآلة الحاسبة</span></div>' +
-    '<button type="button" class="pc-hb" data-h="hist" title="سجل العمليات" aria-label="سجل العمليات"><i class="fa-solid fa-clock-rotate-left"></i></button>' +
-    '<button type="button" class="pc-hb" data-h="sci" title="الوضع العلمي" aria-label="الوضع العلمي">fx</button>' +
-    '<button type="button" class="pc-hb" data-h="deg" title="درجات / راديان" aria-label="درجات أو راديان">DEG</button>' +
+    '<button type="button" class="pc-hb pc-fx" data-h="sci" title="الوضع العلمي" aria-label="الوضع العلمي">fx</button>' +
     '<button type="button" class="pc-hb pc-x" data-h="close" title="إغلاق" aria-label="إغلاق">×</button></div>' +
-    '<div class="pc-body"><div class="pc-disp"><span class="pc-m" hidden>M</span><div class="pc-small"></div><div class="pc-big">0</div></div>' +
-    '<div class="pc-keys"><div class="pc-grid pc-sci">' + keysHtml(SCI) + '</div><div class="pc-grid pc-main">' + keysHtml(MAIN) + '</div></div>' +
-    '<div class="pc-hist"><div class="pc-hh"><span>سجل العمليات</span><button type="button" class="pc-hb" data-h="hclear">مسح</button><button type="button" class="pc-hb" data-h="hclose" aria-label="رجوع">رجوع</button></div><div class="pc-hl"></div></div></div>' +
-    ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'].map(function (d) { return '<div class="pc-rz" data-d="' + d + '"></div>'; }).join('');
+    '<div class="pc-disp"><div class="pc-expr"></div><div class="pc-res">0</div></div>' +
+    '<div class="pc-keys"><div class="pc-grid pc-sci">' + keys(SCI) + '</div><div class="pc-grid pc-main">' + keys(MAIN) + '</div></div>' +
+    '<div class="pc-rz" title="تكبير وتصغير" aria-label="تكبير وتصغير"></div>';
   document.body.appendChild(root);
 
-  var $ = function (s) { return root.querySelector(s); };
-  var head = $('.pc-head'), body = $('.pc-body'), big = $('.pc-big'), small = $('.pc-small');
+  var exprEl = root.querySelector('.pc-expr');
+  var resEl = root.querySelector('.pc-res');
+  var head = root.querySelector('.pc-head');
+  var fxBtn = root.querySelector('.pc-fx');
+  var degKey = root.querySelector('.pc-k[data-a="deg"]');
 
-  /* ---------- Math ---------- */
-  var NAMES = ['asin', 'acos', 'atan', 'sqrt', 'sin', 'cos', 'tan', 'log', 'ln', 'abs', 'Ans', 'e'];
-  var FN = ['asin', 'acos', 'atan', 'sqrt', 'sin', 'cos', 'tan', 'log', 'ln', 'abs'];
+  var MINW = 240, MINH = 330;
 
-  function tokenize(s) {
-    var T = [], i = 0, m;
-    while (i < s.length) {
-      var c = s[i];
-      if (c === ' ') { i++; continue; }
-      if ((m = /^(\d+\.?\d*|\.\d+)/.exec(s.slice(i)))) { T.push({ t: 'n', v: parseFloat(m[0]) }); i += m[0].length; continue; }
-      if (c === 'π') { T.push({ t: 'c', v: Math.PI }); i++; continue; }
-      if (c === '√') { T.push({ t: 'f', v: 'sqrt' }); i++; continue; }
-      var hit = null;
-      for (var j = 0; j < NAMES.length; j++) { if (s.substr(i, NAMES[j].length) === NAMES[j]) { hit = NAMES[j]; break; } }
-      if (hit) {
-        if (hit === 'Ans') T.push({ t: 'c', v: ans });
-        else if (hit === 'e') T.push({ t: 'c', v: Math.E });
-        else T.push({ t: 'f', v: hit });
-        i += hit.length; continue;
-      }
-      if ('+−-×÷*/^!%'.indexOf(c) > -1) { T.push({ t: 'o', v: c === '−' ? '-' : c === '×' ? '*' : c === '÷' ? '/' : c }); i++; continue; }
-      if (c === '(' || c === ')') { T.push({ t: c }); i++; continue; }
-      throw new Error('bad');
-    }
-    return T;
+  function refresh() {
+    exprEl.textContent = expr || '0';
+    if (!expr) { resEl.textContent = '0'; return; }
+    try { resEl.textContent = fmt(compute(expr)); } catch (_) {}
   }
-  function fact(n) {
-    if (n < 0 || Math.floor(n) !== n || n > 170) throw new Error('bad');
-    var r = 1; for (var i = 2; i <= n; i++) r *= i; return r;
-  }
-  function applyFn(name, x) {
-    var toR = function (v) { return st.deg ? v * Math.PI / 180 : v; };
-    var fromR = function (v) { return st.deg ? v * 180 / Math.PI : v; };
-    var r;
-    switch (name) {
-      case 'sin': r = Math.sin(toR(x)); if (Math.abs(r) < 1e-14) r = 0; return r;
-      case 'cos': r = Math.cos(toR(x)); if (Math.abs(r) < 1e-14) r = 0; return r;
-      case 'tan':
-        if (st.deg && Math.abs((((x % 180) + 180) % 180) - 90) < 1e-12) throw new Error('bad');
-        r = Math.tan(toR(x)); if (Math.abs(r) < 1e-14) r = 0; return r;
-      case 'asin': if (Math.abs(x) > 1) throw new Error('bad'); return fromR(Math.asin(x));
-      case 'acos': if (Math.abs(x) > 1) throw new Error('bad'); return fromR(Math.acos(x));
-      case 'atan': return fromR(Math.atan(x));
-      case 'log': if (x <= 0) throw new Error('bad'); return Math.log10(x);
-      case 'ln': if (x <= 0) throw new Error('bad'); return Math.log(x);
-      case 'sqrt': if (x < 0) throw new Error('bad'); return Math.sqrt(x);
-      case 'abs': return Math.abs(x);
-    }
-    throw new Error('bad');
-  }
-  function count(ch) { var n = 0; for (var i = 0; i < expr.length; i++) if (expr[i] === ch) n++; return n; }
-
-  function evaluate(src) {
-    var o = (src.match(/\(/g) || []).length, c = (src.match(/\)/g) || []).length;
-    for (var q = c; q < o; q++) src += ')';
-    var T = tokenize(src);
-    if (!T.length) return null;
-    var p = 0;
-    function peek() { return T[p]; }
-    function parseExpr() {
-      var v = parseTerm().v;
-      while (peek() && peek().t === 'o' && (peek().v === '+' || peek().v === '-')) {
-        var op = T[p++].v, rhs = parseTerm();
-        var val = rhs.pct ? v * rhs.v : rhs.v;
-        v = op === '+' ? v + val : v - val;
-      }
-      return v;
-    }
-    function parseTerm() {
-      var r = parseUnary(), v = r.v, single = r.pct;
-      for (;;) {
-        var t = peek(); if (!t) break;
-        if (t.t === 'o' && (t.v === '*' || t.v === '/')) {
-          p++; var b = parseUnary().v;
-          if (t.v === '/') { if (b === 0) throw new Error('div0'); v /= b; } else v *= b;
-          single = false;
-        } else if (t.t === 'n' || t.t === 'c' || t.t === 'f' || t.t === '(') {
-          v *= parseUnary().v; single = false;
-        } else break;
-      }
-      return { v: v, pct: single };
-    }
-    function parseUnary() {
-      var t = peek();
-      if (t && t.t === 'o' && (t.v === '-' || t.v === '+')) {
-        p++; var r = parseUnary();
-        return { v: t.v === '-' ? -r.v : r.v, pct: r.pct };
-      }
-      return parsePower();
-    }
-    function parsePower() {
-      var base = parsePostfix(), t = peek();
-      if (t && t.t === 'o' && t.v === '^') { p++; var ex = parseUnary(); return { v: Math.pow(base.v, ex.v), pct: false }; }
-      return base;
-    }
-    function parsePostfix() {
-      var r = parsePrimary();
-      for (;;) {
-        var t = peek();
-        if (t && t.t === 'o' && t.v === '!') { p++; r = { v: fact(r.v), pct: false }; }
-        else if (t && t.t === 'o' && t.v === '%') { p++; r = { v: r.v / 100, pct: true }; }
-        else break;
-      }
-      return r;
-    }
-    function parsePrimary() {
-      var t = T[p++];
-      if (!t) throw new Error('bad');
-      if (t.t === 'n' || t.t === 'c') return { v: t.v, pct: false };
-      if (t.t === '(') { var v = parseExpr(); if (!peek() || peek().t !== ')') throw new Error('bad'); p++; return { v: v, pct: false }; }
-      if (t.t === 'f') {
-        if (!peek() || peek().t !== '(') throw new Error('bad');
-        p++; var a = parseExpr(); if (!peek() || peek().t !== ')') throw new Error('bad'); p++;
-        return { v: applyFn(t.v, a), pct: false };
-      }
-      throw new Error('bad');
-    }
-    var res = parseExpr();
-    if (p < T.length) throw new Error('bad');
-    if (!isFinite(res) || isNaN(res)) throw new Error('bad');
-    return parseFloat(res.toPrecision(12));
-  }
-  function fmt(n) {
-    var r = parseFloat(Number(n).toPrecision(12));
-    if (r === 0) return '0';
-    var a = Math.abs(r), s;
-    if (a >= 1e15 || a < 1e-6) {
-      var parts = r.toExponential().split('e');
-      s = parts[0] + '×10^' + (parts[1][0] === '+' ? parts[1].slice(1) : parts[1]);
-    } else s = String(r);
-    return s.replace(/-/g, '−');
-  }
-
-  /* ---------- Input ---------- */
-  function flash(msg, err) {
-    flashMsg = msg; flashErr = !!err; clearTimeout(flashT);
-    flashT = setTimeout(function () { flashMsg = ''; render(); }, 1500);
-  }
-  function press(type, val) {
-    if (type === 'ins' || type === 'fnc') {
-      if (fresh) { expr = ''; fresh = false; }
-      if (val === '.') {
-        var seg = expr.match(/[\d.]*$/)[0];
-        if (seg.indexOf('.') > -1) return;
-        if (!seg) val = '0.';
-      }
-      if (val === ')' && count('(') <= count(')')) return;
-      expr += val;
-      return;
-    }
-    // operators
-    fresh = false;
-    var op = val[0], rest = val.slice(1), last = expr.slice(-1);
-    if (!expr) {
-      if (op === '−') { expr = '−'; return; }
-      expr = ans ? fmt(ans) : '0';
-      last = expr.slice(-1);
-    }
-    if (op === '!' || op === '%') {
-      if (/[\d.)πe!%s]/.test(last)) expr += op; // يُسمح بعد رقم أو قوس أو ثابت
-      return;
-    }
-    if (op === '−') {
-      if (last === '+' || last === '−') expr = expr.slice(0, -1) + '−';
-      else expr += '−';
-      return;
-    }
-    // + × ÷ ^
-    if (last === '(') return;
-    if ('+−×÷^'.indexOf(last) > -1) {
-      var prev = expr.slice(-2, -1);
-      expr = ('×÷^'.indexOf(prev) > -1 && last === '−') ? expr.slice(0, -2) + op : expr.slice(0, -1) + op;
-    } else expr += op;
-    expr += rest;
-  }
-  function bs() {
-    fresh = false;
-    var m = expr.match(/(?:asin|acos|atan|sin|cos|tan|log|ln|abs)\($|√\($|Ans$/);
-    expr = m ? expr.slice(0, -m[0].length) : expr.slice(0, -1);
-  }
-  function clearAll() { expr = ''; fresh = false; lastLine = ''; }
-  function equals() {
+  function doEquals() {
     if (!expr) return;
     try {
-      var v = evaluate(expr);
-      if (v === null) return;
-      var f = fmt(v);
-      st.hist.unshift({ e: expr, r: f });
-      st.hist = st.hist.slice(0, 60);
-      lastLine = expr + ' ='; ans = v; expr = f; fresh = true; save();
-    } catch (e) { flash(e.message === 'div0' ? 'لا يمكن القسمة على صفر' : 'خطأ في العملية', true); }
+      ans = compute(expr);
+      expr = fmt(ans);
+      exprEl.textContent = expr;
+      resEl.textContent = fmt(ans);
+    } catch (_) { resEl.textContent = 'خطأ'; }
   }
-  function curVal() { try { var v = expr ? evaluate(expr) : null; return v === null ? ans : v; } catch (_) { return ans; } }
-  function copyText(t) {
-    var ok = function () { flash('تم النسخ ✓'); };
-    if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(t).then(ok, function () { flash('تعذر النسخ', true); }); return; }
-    try { var ta = document.createElement('textarea'); ta.value = t; ta.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); ok(); } catch (_) { flash('تعذر النسخ', true); }
-  }
-  function action(v) {
-    switch (v) {
-      case 'ac': clearAll(); break;
-      case 'bs': bs(); break;
-      case 'eq': equals(); break;
-      case 'mc': st.mem = 0; save(); flash('تم مسح الذاكرة'); break;
-      case 'mr': if (st.mem) press('ins', fmt(st.mem)); else flash('الذاكرة فارغة'); break;
-      case 'mp': st.mem = parseFloat((st.mem + curVal()).toPrecision(12)); save(); flash('M+ ← ' + fmt(st.mem)); break;
-      case 'mm': st.mem = parseFloat((st.mem - curVal()).toPrecision(12)); save(); flash('M− ← ' + fmt(st.mem)); break;
-      case 'neg':
-        fresh = false;
-        if (!expr) expr = '−';
-        else if (/^−?[\d.]+$/.test(expr)) expr = expr[0] === '−' ? expr.slice(1) : '−' + expr;
-        else if (/^−\(.*\)$/.test(expr)) expr = expr.slice(2, -1);
-        else expr = '−(' + expr + ')';
-        break;
-      case 'copy':
-        var t = fresh ? expr : (function () { try { var x = expr ? evaluate(expr) : null; return x === null ? expr : fmt(x); } catch (_) { return expr; } })();
-        if (t) copyText(t); else flash('لا يوجد ما يُنسخ', true);
-        break;
+  function press(a, v) {
+    if (a === 'ins') { expr += v; refresh(); return; }
+    if (a === 'ac') { expr = ''; resEl.textContent = '0'; exprEl.textContent = '0'; return; }
+    if (a === 'bs') { expr = expr.slice(0, -1); refresh(); return; }
+    if (a === 'eq') { doEquals(); return; }
+    if (a === 'deg') {
+      st.deg = !st.deg; save();
+      if (degKey) degKey.textContent = st.deg ? 'DEG' : 'RAD';
+      refresh(); return;
     }
   }
 
-  /* ---------- Render ---------- */
-  function renderHist() {
-    var box = $('.pc-hl');
-    if (!st.hist.length) { box.innerHTML = '<div class="pc-hempty">لا توجد عمليات سابقة</div>'; return; }
-    box.innerHTML = st.hist.map(function (h, i) {
-      return '<button type="button" class="pc-hi" data-i="' + i + '"><span class="e"></span><span class="r"></span></button>';
-    }).join('');
-    var items = box.querySelectorAll('.pc-hi');
-    st.hist.forEach(function (h, i) { items[i].querySelector('.e').textContent = h.e + ' ='; items[i].querySelector('.r').textContent = h.r; });
-  }
-  function render() {
-    if (!isOpen) return;
-    big.textContent = expr || '0';
-    big.style.setProperty('--fit', '1');
-    var sw = big.scrollWidth, cw = big.clientWidth;
-    if (cw > 0 && sw > cw) big.style.setProperty('--fit', String(Math.max(0.4, cw / sw * 0.96)));
-    big.scrollLeft = big.scrollWidth;
-    var s = '', err = false;
-    if (flashMsg) { s = flashMsg; err = flashErr; }
-    else if (fresh) s = lastLine;
-    else if (expr && /[^\d.−-]/.test(expr)) { try { var v = evaluate(expr); if (v !== null) s = '= ' + fmt(v); } catch (_) {} }
-    small.textContent = s; small.classList.toggle('err', err);
-    $('.pc-m').hidden = !st.mem;
-    body.classList.toggle('sci', !!st.sci);
-    root.querySelector('[data-h="sci"]').classList.toggle('on', !!st.sci);
-    root.querySelector('[data-h="deg"]').textContent = st.deg ? 'DEG' : 'RAD';
+  root.addEventListener('click', function (e) {
+    var k = e.target.closest ? e.target.closest('.pc-k') : null;
+    if (k) { press(k.dataset.a, k.dataset.v); return; }
+    var h = e.target.closest ? e.target.closest('.pc-hb') : null;
+    if (!h) return;
+    if (h.dataset.h === 'close') closeCalc();
+    else if (h.dataset.h === 'sci') setSci(!st.sci);
+  });
+
+  function setSci(on) {
+    st.sci = !!on; save();
+    root.classList.toggle('sci', st.sci);
+    if (fxBtn) fxBtn.classList.toggle('on', st.sci);
+    if (st.sci && root.offsetHeight < 500) apply(root.offsetLeft, root.offsetTop, root.offsetWidth, Math.min(540, Math.round(innerHeight * 0.64)));
+    save();
   }
 
-  /* ---------- Position / size ---------- */
-  function vp() { return { W: window.innerWidth, H: window.innerHeight }; }
+  /* ---------- التحريك والتكبير ---------- */
   function apply(x, y, w, h) {
-    var v = vp();
-    w = Math.min(w, v.W); h = Math.min(h, v.H);
-    x = Math.min(Math.max(0, x), v.W - w); y = Math.min(Math.max(0, y), v.H - h);
-    root.style.left = x + 'px'; root.style.top = y + 'px'; root.style.width = w + 'px'; root.style.height = h + 'px';
-    st.x = x; st.y = y; st.w = w; st.h = h;
+    var vw = innerWidth, vh = innerHeight;
+    w = Math.min(Math.max(MINW, w), vw - 8);
+    h = Math.min(Math.max(MINH, h), vh - 40);
+    x = Math.min(Math.max(0, x), vw - w);
+    y = Math.min(Math.max(0, y), vh - h);
+    root.style.left = x + 'px'; root.style.top = y + 'px';
+    root.style.width = w + 'px'; root.style.height = h + 'px';
+    st.x = Math.round(x); st.y = Math.round(y); st.w = Math.round(w); st.h = Math.round(h);
+    save();
   }
   function place() {
-    var v = vp(), w = st.w, h = st.h;
-    if (!w || !h) { w = Math.min(340, v.W - 16); h = Math.min(540, v.H - 70); }
-    w = Math.max(Math.min(MINW, v.W), w); h = Math.max(Math.min(MINH, v.H), h);
+    var vw = innerWidth, vh = innerHeight;
+    var w = Math.min(st.w || 320, vw - 12);
+    var h = Math.min(st.h || 430, vh - 80);
     var x = st.x, y = st.y;
-    if (x == null || y == null) {
-      x = (v.W - w) / 2; y = Math.max(8, (v.H - h) / 2);
-      if (v.W >= 700) { x = v.W - w - 24; y = 70; }
-    }
+    if (x == null || y == null) { x = Math.round((vw - w) / 2); y = Math.round(Math.max(56, (vh - h) / 2)); }
     apply(x, y, w, h);
   }
 
-  /* ---------- Open / close (يدعم زر الرجوع في الهاتف) ---------- */
-  function hideUI() { isOpen = false; root.classList.remove('open'); $('.pc-hist').classList.remove('show'); }
+  var drag = null;
+  function startDrag(e, mode) {
+    drag = { mode: mode, id: e.pointerId, sx: e.clientX, sy: e.clientY,
+             x: root.offsetLeft, y: root.offsetTop, w: root.offsetWidth, h: root.offsetHeight };
+    root.classList.add(mode === 'move' ? 'moving' : 'sizing');
+    e.preventDefault();
+  }
+  head.addEventListener('pointerdown', function (e) {
+    if (e.target.closest && e.target.closest('button')) return;
+    startDrag(e, 'move');
+  });
+  root.querySelector('.pc-rz').addEventListener('pointerdown', function (e) {
+    e.stopPropagation(); startDrag(e, 'size');
+  });
+  document.addEventListener('pointermove', function (e) {
+    if (!drag || e.pointerId !== drag.id) return;
+    if (drag.mode === 'move') {
+      apply(drag.x + e.clientX - drag.sx, drag.y + e.clientY - drag.sy, drag.w, drag.h);
+    } else {
+      apply(drag.x, drag.y, drag.w + e.clientX - drag.sx, drag.h + e.clientY - drag.sy);
+    }
+    e.preventDefault();
+  }, { passive: false });
+  function endDrag(e) {
+    if (!drag || (e && e.pointerId !== drag.id)) return;
+    drag = null; root.classList.remove('moving', 'sizing'); save();
+  }
+  document.addEventListener('pointerup', endDrag);
+  document.addEventListener('pointercancel', endDrag);
+  addEventListener('resize', function () { if (isOpen) apply(root.offsetLeft, root.offsetTop, root.offsetWidth, root.offsetHeight); });
+
+  /* ---------- الفتح والإغلاق ---------- */
   function openCalc() {
-    if (isOpen) { root.focus({ preventScroll: true }); return; }
-    isOpen = true; root.classList.add('open'); place();
-    try { history.pushState({ proCalc: 1 }, ''); pushed = true; } catch (_) { pushed = false; }
-    render(); root.focus({ preventScroll: true });
+    if (isOpen) return;
+    isOpen = true;
+    root.classList.add('open');
+    setSci(!!st.sci);
+    place(); refresh();
+    if (degKey) degKey.textContent = st.deg ? 'DEG' : 'RAD';
+    root.focus({ preventScroll: true });
   }
   function closeCalc() {
     if (!isOpen) return;
-    hideUI(); save();
-    if (pushed && history.state && history.state.proCalc) { pushed = false; history.back(); }
-    else pushed = false;
+    isOpen = false; root.classList.remove('open'); save();
   }
-  window.addEventListener('popstate', function () { if (isOpen) { pushed = false; hideUI(); } });
-  window.toggleProCalc = function () { isOpen ? closeCalc() : openCalc(); };
-  window.openProCalc = openCalc; window.closeProCalc = closeCalc;
+  window.toggleProCalc = function () { if (isOpen) closeCalc(); else openCalc(); };
+  window.openProCalc = openCalc;
+  window.closeProCalc = closeCalc;
 
-  /* ---------- Events ---------- */
-  var btn = document.getElementById('proCalcBtn');
-  if (btn) { btn.removeAttribute('onclick'); btn.addEventListener('click', window.toggleProCalc); }
-
-  root.addEventListener('click', function (e) {
-    var k = e.target.closest('.pc-k');
-    if (k) {
-      var t = k.dataset.t, v = k.dataset.v;
-      if (t === 'act') action(v); else press(t, v);
-      render(); return;
-    }
-    var hb = e.target.closest('.pc-hb');
-    if (hb) {
-      var h = hb.dataset.h;
-      if (h === 'close') closeCalc();
-      else if (h === 'hist') { renderHist(); $('.pc-hist').classList.add('show'); }
-      else if (h === 'hclose') $('.pc-hist').classList.remove('show');
-      else if (h === 'hclear') { st.hist = []; save(); renderHist(); }
-      else if (h === 'deg') { st.deg = !st.deg; save(); render(); }
-      else if (h === 'sci') {
-        st.sci = !st.sci;
-        if (st.sci && st.w < 470) apply(st.x, st.y, 470, st.h);
-        save(); render();
-      }
-      return;
-    }
-    var hi = e.target.closest('.pc-hi');
-    if (hi) {
-      var item = st.hist[+hi.dataset.i];
-      if (item) { expr = item.r; fresh = true; lastLine = item.e + ' ='; }
-      $('.pc-hist').classList.remove('show'); render();
-    }
-  });
+  /* الزر مربوط على مستوى الصفحة، فيشتغل حتى لو الزر نفسه اتعمل من جديد */
+  document.addEventListener('click', function (e) {
+    var b = e.target && e.target.closest ? e.target.closest('#proCalcBtn') : null;
+    if (!b) return;
+    e.preventDefault(); e.stopPropagation();
+    window.toggleProCalc();
+  }, true);
 
   document.addEventListener('keydown', function (e) {
     if (!isOpen) return;
     var t = e.target;
-    if (!root.contains(t) && t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
-    var k = e.key, h = true;
-    if (/^[0-9]$/.test(k)) press('ins', k);
-    else if (k === '.' || k === ',') press('ins', '.');
-    else if (k === '+') press('op', '+');
-    else if (k === '-') press('op', '−');
-    else if (k === '*') press('op', '×');
-    else if (k === '/') press('op', '÷');
-    else if (k === '^') press('op', '^');
-    else if (k === '%') press('op', '%');
-    else if (k === '!') press('op', '!');
-    else if (k === '(' || k === ')') press('ins', k);
-    else if (k === 'Enter' || k === '=') equals();
-    else if (k === 'Backspace') bs();
-    else if (k === 'Delete') clearAll();
-    else if (k === 'Escape') { e.preventDefault(); closeCalc(); return; }
-    else h = false;
-    if (h) { e.preventDefault(); render(); }
+    if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
+    var k = e.key;
+    if (/^[0-9]$/.test(k) || '.+-*/()%^'.indexOf(k) > -1) {
+      expr += (k === '*' ? '×' : k === '/' ? '÷' : k === '-' ? '−' : k); refresh(); e.preventDefault();
+    } else if (k === 'Enter' || k === '=') { doEquals(); e.preventDefault(); }
+    else if (k === 'Backspace') { expr = expr.slice(0, -1); refresh(); e.preventDefault(); }
+    else if (k === 'Escape') { closeCalc(); }
   });
-
-  /* سحب النافذة من الشريط العلوي */
-  var drag = null;
-  head.addEventListener('pointerdown', function (e) {
-    if (e.target.closest('button')) return;
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-    head.setPointerCapture(e.pointerId);
-    drag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, x: st.x, y: st.y };
-    root.classList.add('moving'); e.preventDefault();
-  });
-  head.addEventListener('pointermove', function (e) {
-    if (!drag || e.pointerId !== drag.id) return;
-    apply(drag.x + e.clientX - drag.sx, drag.y + e.clientY - drag.sy, st.w, st.h);
-  });
-  function endDrag(e) { if (drag && e.pointerId === drag.id) { drag = null; root.classList.remove('moving'); save(); } }
-  head.addEventListener('pointerup', endDrag); head.addEventListener('pointercancel', endDrag);
-
-  /* تغيير الحجم من الحواف والزوايا */
-  var rs = null;
-  root.addEventListener('pointerdown', function (e) {
-    var h = e.target.closest('.pc-rz'); if (!h) return;
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-    h.setPointerCapture(e.pointerId);
-    rs = { id: e.pointerId, d: h.dataset.d, sx: e.clientX, sy: e.clientY, x: st.x, y: st.y, w: st.w, h: st.h };
-    root.classList.add('moving'); e.preventDefault();
-  });
-  root.addEventListener('pointermove', function (e) {
-    if (!rs || e.pointerId !== rs.id) return;
-    var dx = e.clientX - rs.sx, dy = e.clientY - rs.sy, d = rs.d, v = vp();
-    var minW = Math.min(MINW, v.W), minH = Math.min(MINH, v.H);
-    var x = rs.x, y = rs.y, w = rs.w, h = rs.h;
-    if (d.indexOf('e') > -1) w = Math.min(Math.max(rs.w + dx, minW), v.W - rs.x);
-    if (d.indexOf('s') > -1) h = Math.min(Math.max(rs.h + dy, minH), v.H - rs.y);
-    if (d.indexOf('w') > -1) { var R = rs.x + rs.w; w = Math.min(Math.max(rs.w - dx, minW), R); x = R - w; }
-    if (d.indexOf('n') > -1) { var B = rs.y + rs.h; h = Math.min(Math.max(rs.h - dy, minH), B); y = B - h; }
-    apply(x, y, w, h);
-  });
-  function endRs(e) { if (rs && e.pointerId === rs.id) { rs = null; root.classList.remove('moving'); save(); } }
-  root.addEventListener('pointerup', endRs); root.addEventListener('pointercancel', endRs);
-
-  window.addEventListener('resize', function () { if (isOpen) { apply(st.x, st.y, st.w, st.h); render(); } });
-  if (window.ResizeObserver) {
-    var raf = 0;
-    new ResizeObserver(function () { if (raf) return; raf = requestAnimationFrame(function () { raf = 0; render(); }); }).observe(body);
-  }
 })();
 </script>
+
 
 <style id="polish-v2">
 /* polish-v2: visual-only fixes (no logic changes) */
