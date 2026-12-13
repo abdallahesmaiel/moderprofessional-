@@ -2370,7 +2370,7 @@ table{max-width:100%}
     <!-- ===== Login ===== -->
     <div id="loginFullscreen" class="login-fullscreen">
         <div class="login-box">
-            <div class="logo-big" id="loginLogo"><img src="./login-mark.png" alt="لوحة تحكم بروفيشنال" width="512" height="512" decoding="async" onerror="this.style.display='none'"></div>
+            <div class="logo-big" id="loginLogo"><img src="./login-mark.png" alt="سوق بروفيشنال" width="512" height="512" decoding="async" onerror="this.style.display='none'"></div>
             <h1>Professional</h1>
             <p class="subtitle">لوحة تحكم المدير</p>
             <input type="email" id="loginEmail" class="login-input" placeholder="البريد الإلكتروني" dir="ltr" autocomplete="email">
@@ -8291,8 +8291,9 @@ table{max-width:100%}
         // ============================================================
         // ===== Logo =====
         // ============================================================
-        // الشاشة الأولى في اللوحة ليها علامتها الثابتة (login-mark.png - حرف A الدهبي على أسود)،
-        // فالصورة اللي يرفعها من الإعدادات تظهر في لوحة التحكم نفسها ومش بتستبدل علامة شاشة الدخول.
+        // شاشة الدخول بتعرض لوجو المتجر نفسه (login-mark.png = brand-badge.png من المتجر)،
+        // زي هيدر المتجر بالظبط اللي بيستخدم لوجو المشروع دايماً؛ الصورة اللي يرفعها من الإعدادات
+        // بتظهر في لوحة التحكم نفسها ومش بتستبدل علامة شاشة الدخول.
         function updateLogo(url) {
             ['adminLogoDisplay','logoPreviewLarge'].forEach(id => {
                 const el = document.getElementById(id);
