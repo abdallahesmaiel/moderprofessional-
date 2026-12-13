@@ -187,6 +187,17 @@
         
         .login-input:focus { outline: none; border-color: var(--gold-500); box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.1); }
         .login-input::placeholder { color: var(--text-muted); }
+
+        /* عين إظهار / إخفاء كلمة المرور */
+        .pw-field { position: relative; margin-bottom: 16px; }
+        .pw-field .login-input { margin-bottom: 0; padding-left: 46px; }
+        .pw-eye {
+            position: absolute; left: 8px; top: 50%; transform: translateY(-50%);
+            background: transparent; border: 0; color: var(--text-muted);
+            font-size: 16px; line-height: 1; padding: 8px; border-radius: 8px;
+            cursor: pointer; display: flex; align-items: center; justify-content: center;
+        }
+        .pw-eye:hover, .pw-eye:focus-visible { color: var(--text-primary); }
         
         .login-error { 
             display: none; 
@@ -2374,7 +2385,10 @@ table{max-width:100%}
             <h1>Professional</h1>
             <p class="subtitle">لوحة تحكم المدير</p>
             <input type="email" id="loginEmail" class="login-input" placeholder="البريد الإلكتروني" dir="ltr" autocomplete="email">
-            <input type="password" id="loginPassword" class="login-input" placeholder="كلمة المرور" dir="ltr" autocomplete="current-password">
+            <div class="pw-field">
+                <input type="password" id="loginPassword" class="login-input" placeholder="كلمة المرور" dir="ltr" autocomplete="current-password">
+                <button type="button" class="pw-eye" id="loginPasswordToggle" aria-label="إظهار كلمة المرور" title="إظهار كلمة المرور"><i class="fa-solid fa-eye"></i></button>
+            </div>
             <div id="loginError" class="login-error"></div>
             <button class="btn btn-gold btn-block" id="loginBtn"><i class="fa-solid fa-lock"></i> تسجيل الدخول</button>
         </div>
@@ -3943,7 +3957,7 @@ table{max-width:100%}
         // ============================================================
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
         import { getDatabase, ref, get, set, push, update, remove, onValue, runTransaction } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-database.js";
-        import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, setPersistence, browserLocalPersistence } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
+        import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, setPersistence, browserLocalPersistence, browserSessionPersistence } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
         import { getMessaging, getToken, onMessage, isSupported as isMessagingSupported } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-messaging.js";
 
         // ============================================================
@@ -10897,7 +10911,7 @@ ${totals}
             if (!firebaseReady || !auth) { if (er) { er.textContent = '❌ تعذر تشغيل Firebase'; er.style.display = 'block'; } return; }
             if (b) { b.disabled = true; b.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> جاري الدخول...'; }
             try {
-                await setPersistence(auth, browserLocalPersistence);
+                await setPersistence(auth, browserSessionPersistence);
                 const cred = await signInWithEmailAndPassword(auth, e, p);
                 const uid = cred?.user?.uid || '';
                 if (!ADMIN_UIDS.includes(uid)) { await signOut(auth).catch(() => {}); throw new Error('غير مصرح'); }
@@ -10909,16 +10923,50 @@ ${totals}
         };
         window.logoutAdmin = async () => { if (await window.proConfirm('هل تريد تسجيل الخروج من لوحة التحكم؟', { title: 'تسجيل الخروج', okText: 'خروج' })) { await signOut(auth); showToast('👋 تم الخروج', 'info'); } };
 
-        if (auth) {
-            onAuthStateChanged(auth, (u) => {
-                currentUser = u;
-                if (ADMIN_UIDS.includes(u?.uid)) showAdmin();
-                else showLogin();
-            }, (error) => {
-                currentUser = null; showLogin();
-                const er = document.getElementById('loginError');
-                if (er) { er.textContent = firebaseErrorMessage(error, '❌ تعذر التحقق'); er.style.display = 'block'; }
+        // عين إظهار / إخفاء كلمة المرور في شاشة الدخول
+        (function () {
+            const toggle = document.getElementById('loginPasswordToggle');
+            const field = document.getElementById('loginPassword');
+            if (!toggle || !field) return;
+            toggle.addEventListener('click', () => {
+                const show = field.type === 'password';
+                field.type = show ? 'text' : 'password';
+                toggle.innerHTML = `<i class="fa-solid fa-eye${show ? '-slash' : ''}"></i>`;
+                const label = show ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور';
+                toggle.setAttribute('aria-label', label);
+                toggle.setAttribute('title', label);
+                field.focus({ preventScroll: true });
             });
+        })();
+
+        // ===== الجلسة: اللوحة تطلب البريد وكلمة المرور كل مرة تُفتح =====
+        // الجلسة تتخزن في sessionStorage بدل التخزين الدائم، فبتنتهي مع قفل التطبيق/المتصفح.
+        // الإشعارات مش متأثرة: اشتراك Push محفوظ في المتصفح وصفه في pushSubs على السيرفر،
+        // ومش مربوط بجلسة الدخول، فالطلبات بتوصل عادي واللوحة مقفولة.
+        const ADMIN_SESSION_FLAG = 'pro_admin_session_v1';
+        function applyAuthState(u) {
+            currentUser = u;
+            if (ADMIN_UIDS.includes(u?.uid)) showAdmin();
+            else showLogin();
+        }
+        if (auth) {
+            (async () => {
+                let newSession = true;
+                try {
+                    newSession = !sessionStorage.getItem(ADMIN_SESSION_FLAG);
+                    sessionStorage.setItem(ADMIN_SESSION_FLAG, '1');
+                } catch (_) {}
+                try { if (typeof auth.authStateReady === 'function') await auth.authStateReady(); } catch (_) {}
+                // أول فتح بعد التحديث: نلغي الجلسة القديمة اللي كانت محفوظة بشكل دائم
+                if (newSession && auth.currentUser) { try { await signOut(auth); } catch (_) {} }
+                if (!auth.currentUser) { try { await setPersistence(auth, browserSessionPersistence); } catch (_) {} }
+                applyAuthState(auth.currentUser);
+                onAuthStateChanged(auth, (u) => applyAuthState(u), (error) => {
+                    currentUser = null; showLogin();
+                    const er = document.getElementById('loginError');
+                    if (er) { er.textContent = firebaseErrorMessage(error, '❌ تعذر التحقق'); er.style.display = 'block'; }
+                });
+            })();
         } else showLogin();
 
         // ============================================================
