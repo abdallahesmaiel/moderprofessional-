@@ -83,7 +83,7 @@ try {
    ============================================================ */
 
 const CACHE_NAME =
-  'professional-admin-pwa-v10';
+  'professional-admin-pwa-v11';
 
 const CORE = [
   './',
